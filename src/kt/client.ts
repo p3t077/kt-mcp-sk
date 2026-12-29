@@ -624,32 +624,45 @@ export class KtClient {
     return {updated:true,id:args.mealId,title:payload.title,ingredientCount:items.length};
   }
 
-  /** Calculate or log a fraction as scaled individual ingredients, not as a saved recipe entry. */
+  /** Preview a fraction or submit the native recipe form with scaled ingredient counts. */
   async mealFraction(args:{mealId:string;fraction:number;meal?:MealId;date?:string}) {
-    if (!Number.isFinite(args.fraction) || args.fraction <= 0 || args.fraction > 1) throw new KtError('Fraction must be greater than zero and at most one');
-    const detail = await this.getMealDetail(args.mealId);
-    const date = assertCzechDate(args.date ?? todayCzech());
-    // Resolve every unit and nutrient before beginning any writes.
-    const items = [];
-    for (const ingredient of detail.ingredients) {
-      const food = await this.getFoodDetail(ingredient.foodId);
-      if (!food.units.some(u => u.id === ingredient.unitId)) throw new KtError('Invalid saved ingredient unit: '+ingredient.title);
-      const amount = ingredient.amount * args.fraction;
-      const nutrition = await this.getNutrition(ingredient.foodId,amount,ingredient.unitId);
-      items.push({...ingredient,amount,nutrition});
+    if (!Number.isFinite(args.fraction)||args.fraction<=0||args.fraction>1) throw new KtError('Fraction must be greater than zero and at most one');
+    const detail=await this.getMealDetail(args.mealId);
+    const date=assertCzechDate(args.date??todayCzech());
+    const nutrition=Object.fromEntries(Object.entries(detail.nutrition).map(([k,v])=>[k,typeof v==='number'?v*args.fraction:v]));
+    const items=detail.ingredients.map(item=>({...item,amount:item.amount*args.fraction}));
+    const preview={recipe:detail.title,fraction:args.fraction,date,nutrition,items};
+    if(args.meal===undefined)return {...preview,status:'preview'};
+    const form=await this.authed(`/user/meal/add/form/${encodeURIComponent(args.mealId)}?format=json`) as Record<string,unknown>;
+    if(!form||form.guid!==args.mealId||!Array.isArray(form.foodstuff)||form.foodstuff.length!==detail.ingredients.length||!Array.isArray(form.units)||!form.units.some((u:Record<string,unknown>)=>u.id==='0000000000000003')) throw new KtError('Unexpected native recipe form; no write performed');
+    const foodstuff=form.foodstuff.map((raw:Record<string,unknown>,i:number)=>{
+      const original=parseCzechNumber(raw.countOriginal);
+      const ingredient=detail.ingredients[i];
+      if(original===null||original<=0||original!==ingredient.amount||raw.foodstuffGuid!==ingredient.foodId||raw.selectedUnitGuid!==ingredient.unitId||raw.selected!==true)throw new KtError('Recipe changed or form mismatch; reload before writing');
+      return {...raw,count:original*args.fraction};
+    });
+    const readSlot=async()=>{
+      const diary=await this.getDiary(date);
+      const slot=(diary.times as Array<{id:string;foodstuff?:Record<string,unknown>[]}>).find(s=>s.id===args.meal);
+      if(!slot||!Array.isArray(slot.foodstuff))throw new KtError('Diary slot unavailable');
+      return slot.foodstuff;
+    };
+    const before=new Set((await readSlot()).map(r=>r.id));
+    const payload={...form,foodstuff,date,diaryTimeGuid:args.meal,selectedUnitGuid:'0000000000000003',selectedUnitMultiplier:String(args.fraction*100)};
+    try {
+      await this.authed('/user/recipe/add?format=json',{method:'POST',body:payload});
+    } catch {
+      return {...preview,status:'uncertain',note:'Write may have succeeded. Read diary before retrying.'};
     }
-    const completed:number[] = [];
-    if (args.meal !== undefined) {
-      for (const [index,item] of items.entries()) {
-        try {
-          await this.logFood({foodId:item.foodId,amount:item.amount,unitId:item.unitId,meal:args.meal,date});
-          completed.push(index);
-        } catch {
-          return {recipe:detail.title,fraction:args.fraction,date,items,completed,failedIndex:index,status:'partial_or_uncertain',note:'Read diary before retrying; failed item may have been written. Do not retry whole recipe.'};
-        }
-      }
+    try {
+      const added=(await readSlot()).filter(r=>!before.has(r.id)&&r.title===detail.title);
+      const expected=detail.nutrition.energy===null?null:detail.nutrition.energy*args.fraction;
+      const actual=added.length===1?parseCzechNumber(added[0].energy):null;
+      if(added.length===1&&expected!==null&&actual!==null&&Math.abs(expected-actual)<=Math.max(2,expected*0.01))return {...preview,status:'logged',entryId:added[0].id,actualEnergy:actual};
+      return {...preview,status:'uncertain',note:'Could not verify a single correctly scaled entry. Read diary before retrying.',added};
+    } catch {
+      return {...preview,status:'uncertain',note:'Diary verification failed. Do not retry blindly.'};
     }
-    return {recipe:detail.title,fraction:args.fraction,date,items,completed,status:args.meal===undefined?'preview':'logged'};
   }
 
   /** Permanently deletes a saved recipe. */
