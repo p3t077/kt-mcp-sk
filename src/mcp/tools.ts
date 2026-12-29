@@ -57,7 +57,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
       title: 'Search foods',
       description:
         'Find foods in the Kalorické tabuľky database by name or barcode. Call this first whenever the user mentions eating something, to get the food id the other tools need. ' +
-        'Prefer Slovak search terms and Slovak-market products when appropriate; retry with Czech terms if results are missing or poor. ' +
+        'Combines public and signed-in search results, with public localized results first. Prefer exact food identity; for ordinary ingredients use generic entries, not branded substitutes. Prefer Slovak names when equivalent, and retry with Czech terms if needed. ' +
         'A 13-digit EAN barcode also works and resolves to the exact product.',
       inputSchema: {
         query: z.string().min(1).describe('Food name (Slovak preferred; Czech fallback) or a 13-digit EAN barcode.'),
