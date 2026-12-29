@@ -561,6 +561,49 @@ export class KtClient {
     await this.authed('/user/meal/add?format=json&=', { method: 'POST', body: payload });
   }
 
+  /** Read the existing meal-add form without changing the saved recipe or diary. */
+  async getMealDetail(mealId: string): Promise<{id:string; title:string; ingredients:Array<{foodId:string;title:string;amount:number;unitId:string;energy:number|null}>}> {
+    const saved = (await this.listMeals()).find(m => m.id === mealId);
+    if (!saved) throw new KtError('Saved recipe not found');
+    const form = await this.authed(`/user/meal/add/form/${encodeURIComponent(mealId)}?format=json`) as Record<string, unknown>;
+    if (!form || !Array.isArray(form.foodstuff) || !form.foodstuff.length) throw new KtError('Unexpected or empty recipe form; no changes made');
+    return {id:mealId,title:saved.title,ingredients:form.foodstuff.map((raw:unknown) => {
+      if (!raw || typeof raw !== 'object') throw new KtError('Invalid ingredient');
+      const row = raw as Record<string,unknown>;
+      const amount = parseCzechNumber(row.count);
+      if (typeof row.foodstuffGuid !== 'string' || typeof row.selectedUnitGuid !== 'string' || amount === null || amount <= 0) throw new KtError('Unrecognized recipe ingredient format; no changes made');
+      return {foodId:row.foodstuffGuid,title:String(row.title ?? ''),amount,unitId:row.selectedUnitGuid,energy:parseCzechNumber(row.energy)};
+    })};
+  }
+
+  /** Calculate or log a fraction as scaled individual ingredients, not as a saved recipe entry. */
+  async mealFraction(args:{mealId:string;fraction:number;meal?:MealId;date?:string}) {
+    if (!Number.isFinite(args.fraction) || args.fraction <= 0 || args.fraction > 1) throw new KtError('Fraction must be greater than zero and at most one');
+    const detail = await this.getMealDetail(args.mealId);
+    const date = assertCzechDate(args.date ?? todayCzech());
+    // Resolve every unit and nutrient before beginning any writes.
+    const items = [];
+    for (const ingredient of detail.ingredients) {
+      const food = await this.getFoodDetail(ingredient.foodId);
+      if (!food.units.some(u => u.id === ingredient.unitId)) throw new KtError('Invalid saved ingredient unit: '+ingredient.title);
+      const amount = ingredient.amount * args.fraction;
+      const nutrition = await this.getNutrition(ingredient.foodId,amount,ingredient.unitId);
+      items.push({...ingredient,amount,nutrition});
+    }
+    const completed:number[] = [];
+    if (args.meal !== undefined) {
+      for (const [index,item] of items.entries()) {
+        try {
+          await this.logFood({foodId:item.foodId,amount:item.amount,unitId:item.unitId,meal:args.meal,date});
+          completed.push(index);
+        } catch {
+          return {recipe:detail.title,fraction:args.fraction,date,items,completed,failedIndex:index,status:'partial_or_uncertain',note:'Read diary before retrying; failed item may have been written. Do not retry whole recipe.'};
+        }
+      }
+    }
+    return {recipe:detail.title,fraction:args.fraction,date,items,completed,status:args.meal===undefined?'preview':'logged'};
+  }
+
   /** Permanently deletes a saved recipe. */
   async deleteMeal(mealId: string): Promise<void> {
     await this.authed(`/user/settings/meal/delete/${encodeURIComponent(mealId)}?format=json`);
