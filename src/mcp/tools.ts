@@ -225,6 +225,28 @@ export function registerTools(server: McpServer, kt: KtClient): void {
   );
 
   server.registerTool(
+    'update_meal',
+    {
+      title: 'Update an existing saved recipe',
+      description: 'Rename a saved recipe or change quantities, units or remove existing ingredients. Read get_meal_detail first; match each ingredient index and food ID. Changes apply only to the saved recipe. Cannot add new ingredients yet. Do not remove all ingredients.',
+      inputSchema: {
+        meal_id: z.string().min(1),
+        title: z.string().min(1).optional(),
+        changes: z.array(z.object({
+          index: z.number().int().nonnegative(),
+          food_id: z.string().min(1),
+          amount: z.number().positive().optional(),
+          unit_id: z.string().optional(),
+          remove: z.boolean().optional(),
+        })).optional(),
+      },
+      annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    },
+    guard('update_meal', async ({meal_id,title,changes}) => json(await kt.updateMeal({mealId:meal_id,title,
+      changes:changes?.map(c=>({index:c.index,foodId:c.food_id,amount:c.amount,unitId:c.unit_id,remove:c.remove}))}))),
+  );
+
+  server.registerTool(
     'preview_meal_fraction',
     {
       title: 'Calculate part of a saved recipe',
