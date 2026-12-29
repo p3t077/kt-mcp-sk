@@ -588,11 +588,11 @@ export class KtClient {
   }
 
   /** Patch only confirmed editable fields; preserve all other form fields verbatim. */
-  async updateMeal(args:{mealId:string;title?:string;changes?:Array<{index:number;foodId:string;amount?:number;unitId?:string;remove?:boolean}>}) {
+  async updateMeal(args:{mealId:string;title?:string;changes?:Array<{index:number;foodId:string;amount?:number;unitId?:string;remove?:boolean}>;add?:Array<{foodId:string;amount:number;unitId?:string}>}) {
     const form=await this.getMealEditForm(args.mealId);
     if (args.title!==undefined && !args.title.trim()) throw new KtError('Recipe title must not be empty');
     const changes=args.changes??[];
-    if (args.title===undefined && !changes.length) throw new KtError('No changes requested');
+    if (args.title===undefined && !changes.length && !args.add?.length) throw new KtError('No changes requested');
     const seen=new Set<number>();
     for (const change of changes) {
       const row=form.items[change.index];
@@ -608,6 +608,14 @@ export class KtClient {
       if (change?.remove) return [];
       return [{...row,...(change?.amount!==undefined?{unitCount:String(change.amount)}:{}),...(change?.unitId!==undefined?{selectedUnitGuid:change.unitId}:{})}];
     });
+    for (const addition of args.add??[]) {
+      if (!Number.isFinite(addition.amount)||addition.amount<=0) throw new KtError('Amount must be positive');
+      const row=await this.authed(`/recipe/form/item/${encodeURIComponent(addition.foodId)}?format=json`) as Record<string,unknown>;
+      if (!row||row.guid!==addition.foodId||!Array.isArray(row.units)) throw new KtError('Unexpected new ingredient form');
+      const unit=addition.unitId??baseUnitOf(row.units.map((u:Record<string,unknown>)=>({id:String(u.id),title:String(u.title),grams:parseCzechNumber(u.multiplier)??0})));
+      if (!row.units.some((u:Record<string,unknown>)=>u.id===unit)) throw new KtError('Invalid new ingredient unit');
+      items.push({...row,unitCount:String(addition.amount),selectedUnitGuid:unit});
+    }
     if (!items.length) throw new KtError('Cannot remove all recipe ingredients');
     const payload={...form,title:args.title??form.title,items:items.map((row,index)=>({...row,preference:index}))};
     // The browser sends the entire edit form and returns the same saved recipe ID.
