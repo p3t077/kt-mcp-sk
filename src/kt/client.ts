@@ -1,5 +1,5 @@
 /**
- * Client for the private JSON API behind www.kaloricketabulky.cz.
+ * Client for the private JSON API behind the Slovak and Czech Kalorické tabuľky websites.
  *
  * The site is a Spring MVC app where any route accepts `?format=json` and
  * replies with a `{code, data, message}` envelope (`code: 0` means success).
@@ -12,7 +12,16 @@
 
 import { createHash } from 'node:crypto';
 
-const BASE = 'https://www.kaloricketabulky.cz';
+/** Restrict the API origin to the two supported official sites. */
+export function resolveKtBaseUrl(value = 'https://www.kaloricketabulky.sk'): string {
+  const url = new URL(value);
+  if (!['https://www.kaloricketabulky.sk', 'https://www.kaloricketabulky.cz'].includes(url.origin)
+      || url.pathname !== '/' || url.search || url.hash || url.username || url.password) {
+    throw new Error('KT_BASE_URL must be the official Slovak or Czech HTTPS origin');
+  }
+  return url.origin;
+}
+const BASE = resolveKtBaseUrl(process.env.KT_BASE_URL);
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36';
 
 /** unitGuid for plain grams — accepted by every solid food. */
