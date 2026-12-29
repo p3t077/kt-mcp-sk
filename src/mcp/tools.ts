@@ -8,7 +8,7 @@
 
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { GRAM_UNIT, KtClient, MEALS, type MealId, todayCzech } from '../kt/client.js';
+import { baseUnitOf, GRAM_UNIT, KtClient, MEALS, type MealId, todayCzech } from '../kt/client.js';
 
 const MEAL_IDS = Object.keys(MEALS) as [MealId, ...MealId[]];
 
@@ -92,6 +92,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
         default: { amount: detail.defaultAmount, unit_id: detail.defaultUnitId },
         units: detail.units,
         grams_unit_id: GRAM_UNIT,
+        base_unit_id: baseUnitOf(detail.units),
         note: `Use grams_unit_id (${GRAM_UNIT}) with an amount in grams when the user gave a weight.`,
       });
     }),
@@ -110,11 +111,12 @@ export function registerTools(server: McpServer, kt: KtClient): void {
         unit_id: z
           .string()
           .optional()
-          .describe(`Unit id from get_food_portions. Omit to use grams (${GRAM_UNIT}); for millilitres explicitly supply the matching unit ID.`),
+          .describe(`Unit id from get_food_portions. Omit to use the food's base unit: grams for solids, millilitres for liquids.`),
       },
     },
     guard('get_food_nutrition', async ({ food_id, amount, unit_id }) => {
-      return json(await kt.getNutrition(food_id, amount, unit_id ?? GRAM_UNIT));
+      const unit = unit_id ?? baseUnitOf((await kt.getFoodDetail(food_id)).units);
+      return json(await kt.getNutrition(food_id, amount, unit));
     }),
   );
 
@@ -131,14 +133,14 @@ export function registerTools(server: McpServer, kt: KtClient): void {
         unit_id: z
           .string()
           .optional()
-          .describe(`Unit id from get_food_portions. Omit to use grams (${GRAM_UNIT}); for millilitres explicitly supply the matching unit ID.`),
+          .describe(`Unit id from get_food_portions. Omit to use the food's base unit: grams for solids, millilitres for liquids.`),
         meal: z.enum(MEAL_IDS).describe(mealDescription),
         date: z.string().optional().describe(dateDescription),
       },
       annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     guard('log_food', async ({ food_id, amount, unit_id, meal, date }) => {
-      const unit = unit_id ?? GRAM_UNIT;
+      const unit = unit_id ?? baseUnitOf((await kt.getFoodDetail(food_id)).units);
       await kt.logFood({ foodId: food_id, amount, unitId: unit, meal, date });
       // The write has landed; a failed read-back must not become a tool error,
       // or the model retries and logs the food twice.
