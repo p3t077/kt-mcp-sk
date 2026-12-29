@@ -262,6 +262,67 @@ export function registerTools(server: McpServer, kt: KtClient): void {
   );
 
   server.registerTool(
+    'get_diary_entries',
+    {
+      title: 'Read daily diary entries',
+      description: 'Read the actual entries, meal slots, amounts and nutrition for a day. Use before changing or deleting an entry. The entry id is different from the food database id.',
+      inputSchema: { date: z.string().optional().describe(dateDescription) },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    guard('get_diary_entries', async ({ date }) => {
+      const day = date ?? todayCzech();
+      const diary = await kt.getDiary(day);
+      return json({ date: day, diary });
+    }),
+  );
+
+  server.registerTool(
+    'get_diary_entry_units',
+    {
+      title: 'Read units for a diary entry',
+      description: 'Read the current amount, selected unit and allowed units of an existing food entry. Use before editing its quantity.',
+      inputSchema: { date: z.string().describe(dateDescription), entry_id: z.string().min(1) },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    guard('get_diary_entry_units', async ({ date, entry_id }) => {
+      return json(await kt.getDiaryUnitForm(date, entry_id));
+    }),
+  );
+
+  server.registerTool(
+    'delete_diary_entry',
+    {
+      title: 'Delete an existing food diary entry',
+      description: 'Permanently remove one food entry on the given date. First read get_diary_entries and match the actual entry id; only delete entries the user explicitly asked to remove.',
+      inputSchema: { date: z.string().describe(dateDescription), entry_id: z.string().min(1) },
+      annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    },
+    guard('delete_diary_entry', async ({ date, entry_id }) => {
+      await kt.deleteDiaryEntry(date, entry_id);
+      return json({ deleted: true, date, entry_id });
+    }),
+  );
+
+  server.registerTool(
+    'update_diary_entry',
+    {
+      title: 'Change an existing food diary entry quantity',
+      description: 'Set an absolute new amount, not a delta. Read get_diary_entries and get_diary_entry_units first. If unit_id is omitted the existing unit is preserved. Only change entries the user requested.',
+      inputSchema: {
+        date: z.string().describe(dateDescription),
+        entry_id: z.string().min(1),
+        amount: z.number().positive(),
+        unit_id: z.string().optional(),
+      },
+      annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    },
+    guard('update_diary_entry', async ({ date, entry_id, amount, unit_id }) => {
+      await kt.updateDiaryEntry(date, entry_id, amount, unit_id);
+      return json({ updated: true, date, entry_id, amount });
+    }),
+  );
+
+  server.registerTool(
     'get_day_summary',
     {
       title: 'Get a day summary',
