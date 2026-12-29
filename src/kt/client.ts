@@ -638,7 +638,7 @@ export class KtClient {
     const foodstuff=form.foodstuff.map((raw:Record<string,unknown>,i:number)=>{
       const original=parseCzechNumber(raw.countOriginal);
       const ingredient=detail.ingredients[i];
-      if(original===null||original<=0||original!==ingredient.amount||raw.foodstuffGuid!==ingredient.foodId||raw.selectedUnitGuid!==ingredient.unitId||raw.selected!==true)throw new KtError('Recipe changed or form mismatch; reload before writing');
+      if(!ingredient||original===null||original<=0||original!==ingredient.amount||raw.foodstuffGuid!==ingredient.foodId||raw.selectedUnitGuid!==ingredient.unitId||raw.selected!==true)throw new KtError('Recipe changed or form mismatch; reload before writing');
       return {...raw,count:original*args.fraction};
     });
     const readSlot=async()=>{
@@ -657,8 +657,9 @@ export class KtClient {
     try {
       const added=(await readSlot()).filter(r=>!before.has(r.id)&&r.title===detail.title);
       const expected=detail.nutrition.energy===null?null:detail.nutrition.energy*args.fraction;
-      const actual=added.length===1?parseCzechNumber(added[0].energy):null;
-      if(added.length===1&&expected!==null&&actual!==null&&Math.abs(expected-actual)<=Math.max(2,expected*0.01))return {...preview,status:'logged',entryId:added[0].id,actualEnergy:actual};
+      const entry=added.length===1?added[0]:undefined;
+      const actual=entry?parseCzechNumber(entry.energy):null;
+      if(entry&&expected!==null&&actual!==null&&Math.abs(expected-actual)<=Math.max(2,expected*0.01))return {...preview,status:'logged',entryId:entry.id,actualEnergy:actual};
       return {...preview,status:'uncertain',note:'Could not verify a single correctly scaled entry. Read diary before retrying.',added};
     } catch {
       return {...preview,status:'uncertain',note:'Diary verification failed. Do not retry blindly.'};
