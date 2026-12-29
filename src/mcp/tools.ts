@@ -228,10 +228,11 @@ export function registerTools(server: McpServer, kt: KtClient): void {
     'update_meal',
     {
       title: 'Update an existing saved recipe',
-      description: 'Rename a saved recipe or change quantities, units or remove existing ingredients. Read get_meal_detail first; match each ingredient index and food ID. Changes apply only to the saved recipe. Cannot add new ingredients yet. Do not remove all ingredients.',
+      description: 'Rename a saved recipe or change quantities, units or remove existing ingredients. Read get_meal_detail first; match each ingredient index and food ID. Changes apply only to the saved recipe. Can add new ingredients by food ID. Do not remove all ingredients.',
       inputSchema: {
         meal_id: z.string().min(1),
         title: z.string().min(1).optional(),
+        add: z.array(z.object({food_id:z.string().min(1),amount:z.number().positive(),unit_id:z.string().optional()})).optional(),
         changes: z.array(z.object({
           index: z.number().int().nonnegative(),
           food_id: z.string().min(1),
@@ -242,7 +243,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
       },
       annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    guard('update_meal', async ({meal_id,title,changes}) => json(await kt.updateMeal({mealId:meal_id,title,
+    guard('update_meal', async ({meal_id,title,changes,add}) => json(await kt.updateMeal({mealId:meal_id,title,add:add?.map(c=>({foodId:c.food_id,amount:c.amount,unitId:c.unit_id})),
       changes:changes?.map(c=>({index:c.index,foodId:c.food_id,amount:c.amount,unitId:c.unit_id,remove:c.remove}))}))),
   );
 
@@ -261,7 +262,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
     'log_meal_fraction',
     {
       title: 'Log part of a saved recipe',
-      description: 'Log a fraction of the whole saved recipe as individually scaled ingredients. Does not modify the saved recipe. Use preview_meal_fraction first. If outcome is partial_or_uncertain read the diary before retrying; never repeat the entire request blindly.',
+      description: 'Log a fraction of the whole saved recipe as one native recipe diary entry. Does not modify the saved recipe. Use preview_meal_fraction first. If outcome is uncertain read the diary before retrying; never repeat the entire request blindly.',
       inputSchema: {
         meal_id: z.string().min(1),
         fraction: z.number().positive().max(1),
@@ -279,7 +280,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
       title: 'Log a saved recipe to the diary',
       description:
         "Log one of the user's saved recipes into their diary as a single entry. Find the recipe id with list_my_meals first. This writes to their real diary. " +
-        'The whole recipe is always logged — the site provides no way to log a fraction of one. If the user ate only part of a recipe, use preview_meal_fraction and log_meal_fraction instead.',
+        'This tool logs the whole recipe; use log_meal_fraction for a fraction. If the user ate only part of a recipe, use preview_meal_fraction and log_meal_fraction instead.',
       inputSchema: {
         meal_id: z.string().min(1).describe('Recipe id from list_my_meals.'),
         meal: z.enum(MEAL_IDS).describe(mealDescription),
