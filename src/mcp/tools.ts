@@ -8,7 +8,7 @@
 
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { GRAM_UNIT, KtClient, MEALS, type MealId, todayCzech } from '../kt/client.js';
+import { baseUnitOf, GRAM_UNIT, KtClient, MEALS, type MealId, todayCzech } from '../kt/client.js';
 
 const MEAL_IDS = Object.keys(MEALS) as [MealId, ...MealId[]];
 
@@ -92,7 +92,8 @@ export function registerTools(server: McpServer, kt: KtClient): void {
         default: { amount: detail.defaultAmount, unit_id: detail.defaultUnitId },
         units: detail.units,
         grams_unit_id: GRAM_UNIT,
-        note: `Use grams_unit_id (${GRAM_UNIT}) with an amount in grams when the user gave a weight.`,
+        base_unit_id: baseUnitOf(detail.units),
+        note: 'Use base_unit_id for grams or millilitres; choose a listed unit for natural portions.',
       });
     }),
   );
@@ -106,15 +107,16 @@ export function registerTools(server: McpServer, kt: KtClient): void {
         'Use this when the user asks what something contains, or to confirm a portion before logging it. The site does the scaling, so the numbers match its own diary exactly.',
       inputSchema: {
         food_id: z.string().min(1).describe('The food id returned by search_food.'),
-        amount: z.number().positive().describe('How many units. With the grams unit this is a weight in grams. For liquids look up the millilitre unit with get_food_portions.'),
+        amount: z.number().positive().describe('How many units. Without a unit ID, this is grams for solids or millilitres for liquids.'),
         unit_id: z
           .string()
           .optional()
-          .describe(`Unit id from get_food_portions. Omit to use grams (${GRAM_UNIT}); for millilitres explicitly supply the matching unit ID.`),
+          .describe(`Unit id from get_food_portions. Omit to use the food's base unit: grams for solids, millilitres for liquids.`),
       },
     },
     guard('get_food_nutrition', async ({ food_id, amount, unit_id }) => {
-      return json(await kt.getNutrition(food_id, amount, unit_id ?? GRAM_UNIT));
+      const unit = unit_id ?? baseUnitOf((await kt.getFoodDetail(food_id)).units);
+      return json(await kt.getNutrition(food_id, amount, unit));
     }),
   );
 
@@ -131,14 +133,14 @@ export function registerTools(server: McpServer, kt: KtClient): void {
         unit_id: z
           .string()
           .optional()
-          .describe(`Unit id from get_food_portions. Omit to use grams (${GRAM_UNIT}); for millilitres explicitly supply the matching unit ID.`),
+          .describe(`Unit id from get_food_portions. Omit to use the food's base unit: grams for solids, millilitres for liquids.`),
         meal: z.enum(MEAL_IDS).describe(mealDescription),
         date: z.string().optional().describe(dateDescription),
       },
       annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     guard('log_food', async ({ food_id, amount, unit_id, meal, date }) => {
-      const unit = unit_id ?? GRAM_UNIT;
+      const unit = unit_id ?? baseUnitOf((await kt.getFoodDetail(food_id)).units);
       await kt.logFood({ foodId: food_id, amount, unitId: unit, meal, date });
       // The write has landed; a failed read-back must not become a tool error,
       // or the model retries and logs the food twice.
@@ -256,6 +258,67 @@ export function registerTools(server: McpServer, kt: KtClient): void {
       if (!before) return json({ deleted: false, reason: 'No saved recipe with that id.' });
       await kt.deleteMeal(meal_id);
       return json({ deleted: true, title: before.title });
+    }),
+  );
+
+  server.registerTool(
+    'get_diary_entries',
+    {
+      title: 'Read daily diary entries',
+      description: 'Read the actual entries, meal slots, amounts and nutrition for a day. Use before changing or deleting an entry. The entry id is different from the food database id.',
+      inputSchema: { date: z.string().optional().describe(dateDescription) },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    guard('get_diary_entries', async ({ date }) => {
+      const day = date ?? todayCzech();
+      const diary = await kt.getDiary(day);
+      return json({ date: day, diary });
+    }),
+  );
+
+  server.registerTool(
+    'get_diary_entry_units',
+    {
+      title: 'Read units for a diary entry',
+      description: 'Read the current amount, selected unit and allowed units of an existing food entry. Use before editing its quantity.',
+      inputSchema: { date: z.string().describe(dateDescription), entry_id: z.string().min(1) },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    guard('get_diary_entry_units', async ({ date, entry_id }) => {
+      return json(await kt.getDiaryUnitForm(date, entry_id));
+    }),
+  );
+
+  server.registerTool(
+    'delete_diary_entry',
+    {
+      title: 'Delete an existing food diary entry',
+      description: 'Permanently remove one food entry on the given date. First read get_diary_entries and match the actual entry id; only delete entries the user explicitly asked to remove.',
+      inputSchema: { date: z.string().describe(dateDescription), entry_id: z.string().min(1) },
+      annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    },
+    guard('delete_diary_entry', async ({ date, entry_id }) => {
+      await kt.deleteDiaryEntry(date, entry_id);
+      return json({ deleted: true, date, entry_id });
+    }),
+  );
+
+  server.registerTool(
+    'update_diary_entry',
+    {
+      title: 'Change an existing food diary entry quantity',
+      description: 'Set an absolute new amount, not a delta. Read get_diary_entries and get_diary_entry_units first. If unit_id is omitted the existing unit is preserved. Only change entries the user requested.',
+      inputSchema: {
+        date: z.string().describe(dateDescription),
+        entry_id: z.string().min(1),
+        amount: z.number().positive(),
+        unit_id: z.string().optional(),
+      },
+      annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    },
+    guard('update_diary_entry', async ({ date, entry_id, amount, unit_id }) => {
+      await kt.updateDiaryEntry(date, entry_id, amount, unit_id);
+      return json({ updated: true, date, entry_id, amount });
     }),
   );
 

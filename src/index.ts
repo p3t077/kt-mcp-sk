@@ -85,7 +85,7 @@ app.post('/mcp', requireAuth, async (req, res) => {
     { name: 'kaloricketabulky', version: '0.1.0' },
     {
       instructions:
-        'Logs food into the user\'s Kalorické tabuľky diary. Prefer Slovak search terms and relevant Slovak products; retry in Czech if results are missing or poor. For liquids use get_food_portions to identify the millilitre unit explicitly. ' +
+        'Logs food into the user\'s Kalorické tabuľky diary. Prefer Slovak search terms and relevant Slovak products; retry in Czech if results are missing or poor. When no unit is supplied, use grams for solids and millilitres for liquids. Use get_food_portions for natural portions. ' +
         'When the user gives a count rather than a weight ("3 eggs"), call get_food_portions and log a natural portion unit instead of estimating grams.',
     },
   );
