@@ -105,10 +105,10 @@ test('public search sends no session cookie and cannot overwrite authenticated s
 test('recipe fraction scales amounts without modifying a recipe and stops on uncertain writes', async (t) => {
   const kt = new KtClient({email:'test@example.com',password:'fake'});
   t.mock.method(kt,'listMeals',async()=>[{id:'recipe',title:'Soup',energy:400,energyUnit:'kcal',portions:1}]);
-  t.mock.method(kt as unknown as {authed:()=>Promise<unknown>},'authed',async()=>({foodstuff:[
-    {foodstuffGuid:'a',title:'Ingredient A',count:200,selectedUnitGuid:'g',energy:200},
-    {foodstuffGuid:'b',title:'Ingredient B',count:100,selectedUnitGuid:'g',energy:200}
-  ]}));
+  t.mock.method(kt as unknown as {authed:()=>Promise<unknown>},'authed',async(path:string)=>path.startsWith('/recipe/detail/')?{id:'recipe',content:[],energy:'400',totalWeight:300}:{guid:'recipe',title:'Soup',items:[
+    {guid:'a',title:'Ingredient A',unitCount:200,selectedUnitGuid:'g',units:[{id:'g'}],energy:1},
+    {guid:'b',title:'Ingredient B',unitCount:'100',selectedUnitGuid:'g',units:[{id:'g'}],energy:2}
+  ]});
   t.mock.method(kt,'getFoodDetail',async(id:string)=>({id,title:id,units:[{id:'g',title:'1 g',grams:1}],defaultAmount:100,defaultUnitId:'g'}));
   t.mock.method(kt,'getNutrition',async(id:string,amount:number)=>({title:id,energy:amount,energyUnit:'kcal',protein:0,carbs:0,fat:0,sugar:null,fibre:null,saturatedFat:null,salt:null}));
   const writes: number[] = [];
@@ -122,4 +122,23 @@ test('recipe fraction scales amounts without modifying a recipe and stops on unc
   assert.deepEqual(result.completed,[0]);
   assert.deepEqual(writes,[50,25]);
   await assert.rejects(kt.mealFraction({mealId:'recipe',fraction:1.5}));
+});
+
+test('recipe edits preserve captured fields and patch only requested ingredients', async(t)=>{
+  const kt=new KtClient({email:'test@example.com',password:'fake'});
+  t.mock.method(kt,'listMeals',async()=>[{id:'recipe',title:'Bread',energy:100,energyUnit:'kcal',portions:1}]);
+  const form={guid:'recipe',title:'Bread',visibility:'private',lang:'sk',description:[{description:''}],items:[
+    {guid:'banana',title:'Banana',unitCount:3,selectedUnitGuid:'piece',units:[{id:'piece'}],preference:0,energy:0.94},
+    {guid:'honey',title:'Honey',unitCount:30,selectedUnitGuid:'g',units:[{id:'g'}],preference:1,energy:3.33}
+  ]};
+  const writes:unknown[]=[];
+  t.mock.method(kt as unknown as {authed:()=>Promise<unknown>},'authed',async(path:string,init?:{body?:unknown})=>{
+    if(path.includes('/edit/form/')) return structuredClone(form);
+    if(path.includes('/detail/edit/')){writes.push(init?.body);return 'recipe';}
+    throw new Error('Unexpected route');
+  });
+  await assert.rejects(kt.updateMeal({mealId:'recipe',changes:[{index:1,foodId:'wrong',amount:31}]}));
+  assert.equal(writes.length,0);
+  await kt.updateMeal({mealId:'recipe',changes:[{index:1,foodId:'honey',amount:31}]});
+  assert.deepEqual(writes,[{...form,items:[form.items[0],{...form.items[1],unitCount:'31'}]}]);
 });
