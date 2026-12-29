@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { KtClient, baseUnitOf, formatCzechDate, parseCzechNumber, resolveKtBaseUrl } from './client.js';
+import { mergeFoodSearchRows, KtClient, baseUnitOf, formatCzechDate, parseCzechNumber, resolveKtBaseUrl } from './client.js';
 
 test('parses Czech decimal commas', () => {
   assert.equal(parseCzechNumber('20,43'), 20.43);
@@ -71,4 +71,33 @@ test('diary mutations use entry ids, preserve the edit form, and reject foreign 
   await kt.deleteDiaryEntry(date,entry);
   assert.deepEqual(calls.filter(c=>c.path.endsWith('/edit')), [{path:'/user/diary/foodstuff/unit/edit',method:'POST',body:{...form,multiplier:'210'}}]);
   assert.equal(calls.filter(c=>c.path.includes('/delete/')).length,1);
+});
+
+test('combined search prioritizes public localization, deduplicates IDs and filters recipes', () => {
+  const food = (id: string, title: string) => ({clazz:'foodstuff',id,title});
+  const publicRows = [food('egg','slepačie vajce'), food('boiled','vajce na tvrdo'), {clazz:'recipe',id:'recipe',title:'recipe'}];
+  const accountRows = [food('brand','Vajcia Ovogal'),food('egg','vejce slepičí'),food('other','other')];
+  assert.deepEqual(mergeFoodSearchRows(publicRows,accountRows,10).map(r=>r.title),
+    ['slepačie vajce','Vajcia Ovogal','vajce na tvrdo','other']);
+  assert.deepEqual(mergeFoodSearchRows(publicRows,accountRows,1).map(r=>r.id),['egg']);
+  assert.deepEqual(mergeFoodSearchRows([],accountRows,10),accountRows);
+});
+
+test('public search sends no session cookie and cannot overwrite authenticated session', async (t) => {
+  const headersSeen: Array<{path:string;cookie:string|null}> = [];
+  t.mock.method(globalThis,'fetch',async (input: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    const cookie = new Headers(init?.headers).get('Cookie');
+    headersSeen.push({path,cookie});
+    if (path === '/login/create') return new Response(JSON.stringify({code:0,data:null}),{headers:{'Set-Cookie':'JSESSIONID=auth; Path=/'}});
+    if (path.startsWith('/autocomplete/')) return new Response(JSON.stringify({code:0,data:[{clazz:'foodstuff',id:'egg',title:cookie?'vejce slepičí':'slepačie vajce'}]}),
+      {headers:cookie?{}:{'Set-Cookie':'JSESSIONID=anonymous; Path=/'}});
+    return new Response(JSON.stringify({code:0,data:{times:[]}}));
+  });
+  const kt = new KtClient({email:'test@example.com',password:'fake'});
+  await kt.getDiary('29.12.2026');
+  assert.equal((await kt.search('vajc'))[0]?.title,'slepačie vajce');
+  await kt.getDiary('29.12.2026');
+  assert.deepEqual(headersSeen.filter(x=>x.path.startsWith('/autocomplete/')).map(x=>x.cookie).sort(),[null,'JSESSIONID=auth'].sort());
+  assert.equal(headersSeen.at(-1)?.cookie,'JSESSIONID=auth');
 });

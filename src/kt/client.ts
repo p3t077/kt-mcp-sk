@@ -155,6 +155,27 @@ export interface KtCredentials {
   password: string;
 }
 
+/** Interleave both rankings, public first; retain public localized titles for duplicate IDs. */
+export function mergeFoodSearchRows(publicRows: unknown[], accountRows: unknown[], limit: number): Record<string, unknown>[] {
+  const valid = (rows: unknown[]) => rows.filter((row): row is Record<string, unknown> =>
+    !!row && typeof row === 'object' && (row as Record<string, unknown>).clazz === 'foodstuff'
+    && typeof (row as Record<string, unknown>).id === 'string'
+    && typeof (row as Record<string, unknown>).title === 'string');
+  const publicFoods = valid(publicRows);
+  const accountFoods = valid(accountRows);
+  const localized = new Map(publicFoods.map(row => [row.id, row]));
+  const seen = new Set<unknown>();
+  const merged: Record<string, unknown>[] = [];
+  for (let i = 0; i < Math.max(publicFoods.length, accountFoods.length); i++) {
+    for (const row of [publicFoods[i], accountFoods[i]]) {
+      if (!row || seen.has(row.id)) continue;
+      seen.add(row.id);
+      merged.push(localized.get(row.id) ?? row);
+    }
+  }
+  return merged.slice(0, limit);
+}
+
 export class KtClient {
   private cookie: string | null = null;
   private loginInFlight: Promise<void> | null = null;
@@ -163,13 +184,13 @@ export class KtClient {
 
   private async request(
     path: string,
-    init: { method?: string; body?: unknown } = {},
+    init: { method?: string; body?: unknown; anonymous?: boolean } = {},
   ): Promise<{ status: number; redirectedToLogin: boolean; text: string }> {
     const headers: Record<string, string> = {
       'User-Agent': UA,
       Accept: 'application/json',
     };
-    if (this.cookie) headers['Cookie'] = this.cookie;
+    if (!init.anonymous && this.cookie) headers['Cookie'] = this.cookie;
     if (init.body !== undefined) headers['Content-Type'] = 'application/json';
 
     const response = await fetch(BASE + path, {
@@ -182,7 +203,7 @@ export class KtClient {
     // Capture a rotated session cookie whenever the site issues one.
     const setCookie = response.headers.getSetCookie?.() ?? [];
     const jsession = setCookie.find(c => c.startsWith('JSESSIONID='));
-    if (jsession) this.cookie = jsession.split(';')[0] ?? null;
+    if (!init.anonymous && jsession) this.cookie = jsession.split(';')[0] ?? null;
 
     // Spring Security answers unauthenticated /user/** with a 302 to /login.
     const location = response.headers.get('location') ?? '';
@@ -244,28 +265,35 @@ export class KtClient {
     return this.parseEnvelope(result.text, path);
   }
 
-  /**
-   * Full-text or EAN search. Works anonymously, so no login is forced here.
-   * A 13-digit barcode resolves to the matching product.
-   */
+  /** Search both public and signed-in catalogs; never let anonymous cookies overwrite login. */
   async search(query: string, limit = 10): Promise<FoodHit[]> {
-    const { text } = await this.request(
-      `/autocomplete/foodstuff-activity-meal?format=json&query=${encodeURIComponent(query)}`,
-    );
-    const data = this.parseEnvelope(text, 'search');
-    if (!Array.isArray(data)) throw new KtError('search: expected an array of results');
-
-    return data
-      .filter((row): row is Record<string, unknown> => !!row && typeof row === 'object' && (row as Record<string, unknown>)['clazz'] === 'foodstuff')
-      .slice(0, limit)
-      .map(row => ({
-        id: String(row['id']),
-        title: String(row['title']),
-        energyPer100: parseCzechNumber(row['value']),
-        energyUnit: typeof row['energyUnit'] === 'string' ? row['energyUnit'] : 'kcal',
-        baseUnit: typeof row['unit'] === 'string' ? row['unit'] : 'g',
-        brand: typeof row['brandName'] === 'string' ? row['brandName'] : null,
-      }));
+    const path = `/autocomplete/foodstuff-activity-meal?format=json&query=${encodeURIComponent(query)}`;
+    const publicSearch = async () => {
+      const result = await this.request(path, { anonymous: true });
+      if (result.status !== 200) throw new KtError('Public search HTTP ' + result.status);
+      const data = this.parseEnvelope(result.text, 'public search');
+      if (!Array.isArray(data)) throw new KtError('public search: expected an array');
+      return data;
+    };
+    const accountSearch = async () => {
+      const data = await this.authed(path);
+      if (!Array.isArray(data)) throw new KtError('account search: expected an array');
+      return data;
+    };
+    const [pub, account] = await Promise.allSettled([publicSearch(), accountSearch()]);
+    if (pub.status === 'rejected' && account.status === 'rejected') {
+      throw new KtError('Both public and account food searches failed');
+    }
+    const rows = mergeFoodSearchRows(pub.status === 'fulfilled' ? pub.value : [],
+      account.status === 'fulfilled' ? account.value : [], limit);
+    return rows.map(row => ({
+      id: String(row['id']),
+      title: String(row['title']),
+      energyPer100: parseCzechNumber(row['value']),
+      energyUnit: typeof row['energyUnit'] === 'string' ? row['energyUnit'] : 'kcal',
+      baseUnit: typeof row['unit'] === 'string' ? row['unit'] : 'g',
+      brand: typeof row['brandName'] === 'string' ? row['brandName'] : null,
+    }));
   }
 
   /**
