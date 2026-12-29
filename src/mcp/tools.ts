@@ -93,7 +93,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
         units: detail.units,
         grams_unit_id: GRAM_UNIT,
         base_unit_id: baseUnitOf(detail.units),
-        note: `Use grams_unit_id (${GRAM_UNIT}) with an amount in grams when the user gave a weight.`,
+        note: 'Use base_unit_id for grams or millilitres; choose a listed unit for natural portions.',
       });
     }),
   );
@@ -107,7 +107,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
         'Use this when the user asks what something contains, or to confirm a portion before logging it. The site does the scaling, so the numbers match its own diary exactly.',
       inputSchema: {
         food_id: z.string().min(1).describe('The food id returned by search_food.'),
-        amount: z.number().positive().describe('How many units. With the grams unit this is a weight in grams. For liquids look up the millilitre unit with get_food_portions.'),
+        amount: z.number().positive().describe('How many units. Without a unit ID, this is grams for solids or millilitres for liquids.'),
         unit_id: z
           .string()
           .optional()
