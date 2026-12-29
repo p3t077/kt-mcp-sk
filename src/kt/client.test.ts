@@ -101,3 +101,25 @@ test('public search sends no session cookie and cannot overwrite authenticated s
   assert.deepEqual(headersSeen.filter(x=>x.path.startsWith('/autocomplete/')).map(x=>x.cookie).sort(),[null,'JSESSIONID=auth'].sort());
   assert.equal(headersSeen.at(-1)?.cookie,'JSESSIONID=auth');
 });
+
+test('recipe fraction scales amounts without modifying a recipe and stops on uncertain writes', async (t) => {
+  const kt = new KtClient({email:'test@example.com',password:'fake'});
+  t.mock.method(kt,'listMeals',async()=>[{id:'recipe',title:'Soup',energy:400,energyUnit:'kcal',portions:1}]);
+  t.mock.method(kt as unknown as {authed:()=>Promise<unknown>},'authed',async()=>({foodstuff:[
+    {foodstuffGuid:'a',title:'Ingredient A',count:200,selectedUnitGuid:'g',energy:200},
+    {foodstuffGuid:'b',title:'Ingredient B',count:100,selectedUnitGuid:'g',energy:200}
+  ]}));
+  t.mock.method(kt,'getFoodDetail',async(id:string)=>({id,title:id,units:[{id:'g',title:'1 g',grams:1}],defaultAmount:100,defaultUnitId:'g'}));
+  t.mock.method(kt,'getNutrition',async(id:string,amount:number)=>({title:id,energy:amount,energyUnit:'kcal',protein:0,carbs:0,fat:0,sugar:null,fibre:null,saturatedFat:null,salt:null}));
+  const writes: number[] = [];
+  t.mock.method(kt,'logFood',async(args:{amount:number})=>{writes.push(args.amount);if(writes.length===2)throw new Error('timeout');});
+  const preview=await kt.mealFraction({mealId:'recipe',fraction:0.25});
+  assert.equal(preview.status,'preview');
+  assert.deepEqual(preview.items.map(i=>i.amount),[50,25]);
+  assert.deepEqual(writes,[]);
+  const result=await kt.mealFraction({mealId:'recipe',fraction:0.25,meal:'3'});
+  assert.equal(result.status,'partial_or_uncertain');
+  assert.deepEqual(result.completed,[0]);
+  assert.deepEqual(writes,[50,25]);
+  await assert.rejects(kt.mealFraction({mealId:'recipe',fraction:1.5}));
+});
