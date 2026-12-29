@@ -214,12 +214,50 @@ export function registerTools(server: McpServer, kt: KtClient): void {
   );
 
   server.registerTool(
+    'get_meal_detail',
+    {
+      title: 'Read saved recipe ingredients',
+      description: 'Read ingredient IDs, quantities and units of an existing saved recipe. Find its ID using list_my_meals. Does not change the recipe.',
+      inputSchema: { meal_id: z.string().min(1) },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    guard('get_meal_detail', async ({meal_id}) => json(await kt.getMealDetail(meal_id))),
+  );
+
+  server.registerTool(
+    'preview_meal_fraction',
+    {
+      title: 'Calculate part of a saved recipe',
+      description: 'Calculate scaled ingredients and nutrition for a fraction of the entire saved recipe, without logging. For one quarter use 0.25, for one third use 1/3 as a decimal. For weight-based portions divide eaten cooked weight by total cooked weight supplied by user; never assume cooked weight equals raw ingredients.',
+      inputSchema: { meal_id: z.string().min(1), fraction: z.number().positive().max(1) },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    guard('preview_meal_fraction', async ({meal_id,fraction}) => json(await kt.mealFraction({mealId:meal_id,fraction}))),
+  );
+
+  server.registerTool(
+    'log_meal_fraction',
+    {
+      title: 'Log part of a saved recipe',
+      description: 'Log a fraction of the whole saved recipe as individually scaled ingredients. Does not modify the saved recipe. Use preview_meal_fraction first. If outcome is partial_or_uncertain read the diary before retrying; never repeat the entire request blindly.',
+      inputSchema: {
+        meal_id: z.string().min(1),
+        fraction: z.number().positive().max(1),
+        meal: z.enum(MEAL_IDS).describe(mealDescription),
+        date: z.string().optional().describe(dateDescription),
+      },
+      annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    guard('log_meal_fraction', async ({meal_id,fraction,meal,date}) => json(await kt.mealFraction({mealId:meal_id,fraction,meal,date}))),
+  );
+
+  server.registerTool(
     'log_meal',
     {
       title: 'Log a saved recipe to the diary',
       description:
         "Log one of the user's saved recipes into their diary as a single entry. Find the recipe id with list_my_meals first. This writes to their real diary. " +
-        'The whole recipe is always logged — the site provides no way to log a fraction of one. If the user ate only part of a recipe, log the individual ingredients with log_food instead.',
+        'The whole recipe is always logged — the site provides no way to log a fraction of one. If the user ate only part of a recipe, use preview_meal_fraction and log_meal_fraction instead.',
       inputSchema: {
         meal_id: z.string().min(1).describe('Recipe id from list_my_meals.'),
         meal: z.enum(MEAL_IDS).describe(mealDescription),
