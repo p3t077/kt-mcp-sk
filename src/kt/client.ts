@@ -561,6 +561,111 @@ export class KtClient {
     await this.authed('/user/meal/add?format=json&=', { method: 'POST', body: payload });
   }
 
+  /** Use the captured settings edit form: amounts are unitCount, not count. */
+  private async getMealEditForm(mealId:string): Promise<Record<string,unknown> & {items:Record<string,unknown>[]}> {
+    if (!(await this.listMeals()).some(m=>m.id===mealId)) throw new KtError('Saved recipe not found');
+    const form = await this.authed(`/user/settings/meal/edit/form/${encodeURIComponent(mealId)}/?format=json`) as Record<string,unknown>;
+    if (!form || form.guid!==mealId || !Array.isArray(form.items) || !form.items.length) throw new KtError('Unexpected or empty recipe edit form; no changes made');
+    for (const raw of form.items) {
+      if (!raw || typeof raw!=='object' || typeof raw.guid!=='string' || typeof raw.selectedUnitGuid!=='string' || !Array.isArray(raw.units) || (parseCzechNumber(raw.unitCount)??0)<=0) throw new KtError('Unrecognized recipe ingredient format; no changes made');
+    }
+    return form as Record<string,unknown> & {items:Record<string,unknown>[]};
+  }
+
+  async getMealDetail(mealId:string) {
+    const form=await this.getMealEditForm(mealId);
+    const detail=await this.authed(`/recipe/detail/${encodeURIComponent(mealId)}?format=json&unit=null&multiplier=null`) as Record<string,unknown>;
+    if (!detail || detail.id!==mealId || !Array.isArray(detail.content)) throw new KtError('Unexpected recipe detail');
+    const nutrients=(row:Record<string,unknown>)=>({
+      energy:parseCzechNumber(row.energy),energyUnit:row.energyUnit,
+      protein:parseCzechNumber(row.protein),carbs:parseCzechNumber(row.carbohydrate),
+      fat:parseCzechNumber(row.fat),fibre:parseCzechNumber(row.fiber),sugar:parseCzechNumber(row.sugar),
+      saturatedFat:parseCzechNumber(row.saturatedFattyAcid),salt:parseCzechNumber(row.salt)
+    });
+    return {id:mealId,title:String(form.title),portions:parseCzechNumber(form.portions),totalWeight:parseCzechNumber(detail.totalWeight),nutrition:nutrients(detail),
+      ingredients:form.items.map((row,index)=>({index,foodId:String(row.guid),title:String(row.title??''),amount:parseCzechNumber(row.unitCount)!,unitId:String(row.selectedUnitGuid),unitLabel:row.originalRecipeUnit,units:row.units,
+        nutritionPerBaseUnit:nutrients(row)}))};
+  }
+
+  /** Patch only confirmed editable fields; preserve all other form fields verbatim. */
+  async updateMeal(args:{mealId:string;title?:string;changes?:Array<{index:number;foodId:string;amount?:number;unitId?:string;remove?:boolean}>;add?:Array<{foodId:string;amount:number;unitId?:string}>}) {
+    const form=await this.getMealEditForm(args.mealId);
+    if (args.title!==undefined && !args.title.trim()) throw new KtError('Recipe title must not be empty');
+    const changes=args.changes??[];
+    if (args.title===undefined && !changes.length && !args.add?.length) throw new KtError('No changes requested');
+    const seen=new Set<number>();
+    for (const change of changes) {
+      const row=form.items[change.index];
+      if (!Number.isInteger(change.index)||!row||row.guid!==change.foodId||seen.has(change.index)) throw new KtError('Ingredient index/id mismatch or repeated index; reload detail');
+      seen.add(change.index);
+      if (change.remove && (change.amount!==undefined||change.unitId!==undefined)) throw new KtError('Remove cannot be combined with quantity changes');
+      if (!change.remove && change.amount===undefined && change.unitId===undefined) throw new KtError('No ingredient change specified');
+      if (change.amount!==undefined && (!Number.isFinite(change.amount)||change.amount<=0)) throw new KtError('Amount must be positive');
+      if (change.unitId!==undefined && !(row.units as Array<{id?:string}>).some(u=>u.id===change.unitId)) throw new KtError('Unit is not available for ingredient');
+    }
+    const items=form.items.flatMap((row,index)=>{
+      const change=changes.find(c=>c.index===index);
+      if (change?.remove) return [];
+      return [{...row,...(change?.amount!==undefined?{unitCount:String(change.amount)}:{}),...(change?.unitId!==undefined?{selectedUnitGuid:change.unitId}:{})}];
+    });
+    for (const addition of args.add??[]) {
+      if (!Number.isFinite(addition.amount)||addition.amount<=0) throw new KtError('Amount must be positive');
+      const row=await this.authed(`/recipe/form/item/${encodeURIComponent(addition.foodId)}?format=json`) as Record<string,unknown>;
+      if (!row||row.guid!==addition.foodId||!Array.isArray(row.units)) throw new KtError('Unexpected new ingredient form');
+      const unit=addition.unitId??baseUnitOf(row.units.map((u:Record<string,unknown>)=>({id:String(u.id),title:String(u.title),grams:parseCzechNumber(u.multiplier)??0})));
+      if (!row.units.some((u:Record<string,unknown>)=>u.id===unit)) throw new KtError('Invalid new ingredient unit');
+      items.push({...row,unitCount:String(addition.amount),selectedUnitGuid:unit});
+    }
+    if (!items.length) throw new KtError('Cannot remove all recipe ingredients');
+    const payload={...form,title:args.title??form.title,items:items.map((row,index)=>({...row,preference:index}))};
+    // The browser sends the entire edit form and returns the same saved recipe ID.
+    const result=await this.authed(`/user/settings/meal/detail/edit/${encodeURIComponent(args.mealId)}?format=json`,{method:'POST',body:payload});
+    if (result!==args.mealId) throw new KtError('Recipe update outcome uncertain; reload before retrying');
+    return {updated:true,id:args.mealId,title:payload.title,ingredientCount:items.length};
+  }
+
+  /** Preview a fraction or submit the native recipe form with scaled ingredient counts. */
+  async mealFraction(args:{mealId:string;fraction:number;meal?:MealId;date?:string}) {
+    if (!Number.isFinite(args.fraction)||args.fraction<=0||args.fraction>1) throw new KtError('Fraction must be greater than zero and at most one');
+    const detail=await this.getMealDetail(args.mealId);
+    const date=assertCzechDate(args.date??todayCzech());
+    const nutrition=Object.fromEntries(Object.entries(detail.nutrition).map(([k,v])=>[k,typeof v==='number'?v*args.fraction:v]));
+    const items=detail.ingredients.map(item=>({...item,amount:item.amount*args.fraction}));
+    const preview={recipe:detail.title,fraction:args.fraction,date,nutrition,items};
+    if(args.meal===undefined)return {...preview,status:'preview'};
+    const form=await this.authed(`/user/meal/add/form/${encodeURIComponent(args.mealId)}?format=json`) as Record<string,unknown>;
+    if(!form||form.guid!==args.mealId||!Array.isArray(form.foodstuff)||form.foodstuff.length!==detail.ingredients.length||!Array.isArray(form.units)||!form.units.some((u:Record<string,unknown>)=>u.id==='0000000000000003')) throw new KtError('Unexpected native recipe form; no write performed');
+    const foodstuff=form.foodstuff.map((raw:Record<string,unknown>,i:number)=>{
+      const original=parseCzechNumber(raw.countOriginal);
+      const ingredient=detail.ingredients[i];
+      if(!ingredient||original===null||original<=0||original!==ingredient.amount||raw.foodstuffGuid!==ingredient.foodId||raw.selectedUnitGuid!==ingredient.unitId||raw.selected!==true)throw new KtError('Recipe changed or form mismatch; reload before writing');
+      return {...raw,count:original*args.fraction};
+    });
+    const readSlot=async()=>{
+      const diary=await this.getDiary(date);
+      const slot=(diary.times as Array<{id:string;foodstuff?:Record<string,unknown>[]}>).find(s=>s.id===args.meal);
+      if(!slot||!Array.isArray(slot.foodstuff))throw new KtError('Diary slot unavailable');
+      return slot.foodstuff;
+    };
+    const before=new Set((await readSlot()).map(r=>r.id));
+    const payload={...form,foodstuff,date,diaryTimeGuid:args.meal,selectedUnitGuid:'0000000000000003',selectedUnitMultiplier:String(args.fraction*100)};
+    try {
+      await this.authed('/user/recipe/add?format=json',{method:'POST',body:payload});
+    } catch {
+      return {...preview,status:'uncertain',note:'Write may have succeeded. Read diary before retrying.'};
+    }
+    try {
+      const added=(await readSlot()).filter(r=>!before.has(r.id)&&r.title===detail.title);
+      const expected=detail.nutrition.energy===null?null:detail.nutrition.energy*args.fraction;
+      const entry=added.length===1?added[0]:undefined;
+      const actual=entry?parseCzechNumber(entry.energy):null;
+      if(entry&&expected!==null&&actual!==null&&Math.abs(expected-actual)<=Math.max(2,expected*0.01))return {...preview,status:'logged',entryId:entry.id,actualEnergy:actual};
+      return {...preview,status:'uncertain',note:'Could not verify a single correctly scaled entry. Read diary before retrying.',added};
+    } catch {
+      return {...preview,status:'uncertain',note:'Diary verification failed. Do not retry blindly.'};
+    }
+  }
+
   /** Permanently deletes a saved recipe. */
   async deleteMeal(mealId: string): Promise<void> {
     await this.authed(`/user/settings/meal/delete/${encodeURIComponent(mealId)}?format=json`);
