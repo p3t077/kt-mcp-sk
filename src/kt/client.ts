@@ -367,6 +367,57 @@ export class KtClient {
     return this.authed(`/statistic/summary/${date === undefined ? todayCzech() : assertCzechDate(date)}/get?format=json`);
   }
 
+  /** Read the diary's actual entries, not the aggregate summary. */
+  async getDiary(date: string): Promise<Record<string, unknown>> {
+    const data = await this.authed(`/user/diary/${assertCzechDate(date)}/get?format=json`);
+    if (!data || typeof data !== 'object' || !Array.isArray((data as Record<string, unknown>).times)) {
+      throw new KtError('diary: expected meal slots');
+    }
+    return data as Record<string, unknown>;
+  }
+
+  /** Verify that the entry belongs to the requested day before any mutation. */
+  async requireDiaryFood(date: string, entryId: string): Promise<void> {
+    const diary = await this.getDiary(date);
+    const entries = (diary.times as Array<{foodstuff?: Array<{id?: string; type?: string}>}>)
+      .flatMap(slot => Array.isArray(slot.foodstuff) ? slot.foodstuff : []);
+    if (!entries.some(entry => entry.id === entryId && entry.type === 'foodstuff')) {
+      throw new KtError('No matching food entry on the requested date');
+    }
+  }
+
+  async deleteDiaryEntry(date: string, entryId: string): Promise<void> {
+    await this.requireDiaryFood(date, entryId);
+    const result = await this.authed(`/user/diary/foodstuff/delete/${encodeURIComponent(entryId)}?format=json`);
+    if (!result || typeof result !== 'object' || (result as Record<string, unknown>).code !== 0) {
+      throw new KtError('Delete outcome uncertain; read the diary before retrying');
+    }
+  }
+
+  async getDiaryUnitForm(date: string, entryId: string): Promise<Record<string, unknown>> {
+    await this.requireDiaryFood(date, entryId);
+    const form = await this.authed(`/user/diary/foodstuff/unit/form/${encodeURIComponent(entryId)}?format=json`) as Record<string, unknown>;
+    if (!form || form.diaryGuid !== entryId || !Array.isArray(form.unitOptions)) {
+      throw new KtError('Unexpected diary unit form');
+    }
+    return form;
+  }
+
+  async updateDiaryEntry(date: string, entryId: string, amount: number, unitId?: string): Promise<void> {
+    if (!Number.isFinite(amount) || amount <= 0) throw new KtError('Amount must be positive and finite');
+    const form = await this.getDiaryUnitForm(date, entryId);
+    const unit = unitId ?? form.unitGuid;
+    if (!(form.unitOptions as Array<{id?: string}>).some(option => option.id === unit)) {
+      throw new KtError('Unit is not available for this entry');
+    }
+    const result = await this.authed('/user/diary/foodstuff/unit/edit?format=json&=', {
+      method: 'POST', body: { ...form, multiplier: String(amount), unitGuid: unit },
+    });
+    if (!result || typeof result !== 'object' || (result as Record<string, unknown>).code !== 0) {
+      throw new KtError('Update outcome uncertain; read the diary before retrying');
+    }
+  }
+
   // ---------------------------------------------------------------------
   // Meals (the site's word for a saved recipe)
   // ---------------------------------------------------------------------
