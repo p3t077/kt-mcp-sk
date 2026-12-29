@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { formatCzechDate, parseCzechNumber } from './client.js';
+import { formatCzechDate, parseCzechNumber, resolveKtBaseUrl } from './client.js';
 
 test('parses Czech decimal commas', () => {
   assert.equal(parseCzechNumber('20,43'), 20.43);
@@ -31,4 +31,14 @@ test('returns null rather than a misleading zero for absent values', () => {
 test('formats dates the way the site expects', () => {
   assert.equal(formatCzechDate(new Date(2026, 7, 2)), '02.08.2026');
   assert.equal(formatCzechDate(new Date(2026, 11, 25)), '25.12.2026');
+});
+
+ test('defaults to the Slovak official origin and allows the Czech origin', () => {
+  assert.equal(resolveKtBaseUrl(), 'https://www.kaloricketabulky.sk');
+  assert.equal(resolveKtBaseUrl('https://www.kaloricketabulky.cz/'), 'https://www.kaloricketabulky.cz');
+});
+test('rejects origins that could receive credentials outside the supported API', () => {
+  for (const url of ['http://www.kaloricketabulky.sk', 'https://example.com', 'https://www.kaloricketabulky.sk/path', 'https://www.kaloricketabulky.sk?x=1', 'https://user@www.kaloricketabulky.sk']) {
+    assert.throws(() => resolveKtBaseUrl(url));
+  }
 });

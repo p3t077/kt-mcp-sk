@@ -56,18 +56,18 @@ export function registerTools(server: McpServer, kt: KtClient): void {
     {
       title: 'Search foods',
       description:
-        'Find foods in the kaloricketabulky.cz database by name or barcode. Call this first whenever the user mentions eating something, to get the food id the other tools need. ' +
-        'The database is Czech, so prefer Czech search terms ("vejce" rather than "egg") for the best matches. ' +
+        'Find foods in the Kalorické tabuľky database by name or barcode. Call this first whenever the user mentions eating something, to get the food id the other tools need. ' +
+        'Prefer Slovak search terms and Slovak-market products when appropriate; retry with Czech terms if results are missing or poor. ' +
         'A 13-digit EAN barcode also works and resolves to the exact product.',
       inputSchema: {
-        query: z.string().min(1).describe('Food name (Czech works best) or a 13-digit EAN barcode.'),
+        query: z.string().min(1).describe('Food name (Slovak preferred; Czech fallback) or a 13-digit EAN barcode.'),
         limit: z.number().int().min(1).max(25).optional().describe('Maximum results to return. Defaults to 10.'),
       },
     },
     guard('search_food', async ({ query, limit }) => {
       const hits = await kt.search(query, limit ?? 10);
       if (hits.length === 0) {
-        return json({ results: [], hint: 'No matches. Try a different or more general Czech term.' });
+        return json({ results: [], hint: 'No matches. Try a different or more general Slovak or Czech term.' });
       }
       return json({ results: hits });
     }),
@@ -106,11 +106,11 @@ export function registerTools(server: McpServer, kt: KtClient): void {
         'Use this when the user asks what something contains, or to confirm a portion before logging it. The site does the scaling, so the numbers match its own diary exactly.',
       inputSchema: {
         food_id: z.string().min(1).describe('The food id returned by search_food.'),
-        amount: z.number().positive().describe('How many units. With the grams unit this is a weight in grams.'),
+        amount: z.number().positive().describe('How many units. With the grams unit this is a weight in grams. For liquids look up the millilitre unit with get_food_portions.'),
         unit_id: z
           .string()
           .optional()
-          .describe(`Unit id from get_food_portions. Omit to use grams (${GRAM_UNIT}).`),
+          .describe(`Unit id from get_food_portions. Omit to use grams (${GRAM_UNIT}); for millilitres explicitly supply the matching unit ID.`),
       },
     },
     guard('get_food_nutrition', async ({ food_id, amount, unit_id }) => {
@@ -123,7 +123,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
     {
       title: 'Log food to the diary',
       description:
-        'Write an eating record into the user\'s kaloricketabulky.cz diary. This modifies their real diary, so confirm the food and portion first if there was any ambiguity in what they said. ' +
+        'Write an eating record into the user\'s Kalorické tabuľky diary. This modifies their real diary, so confirm the food and portion first if there was any ambiguity in what they said. ' +
         'Returns the nutrition that was logged.',
       inputSchema: {
         food_id: z.string().min(1).describe('The food id returned by search_food.'),
@@ -131,7 +131,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
         unit_id: z
           .string()
           .optional()
-          .describe(`Unit id from get_food_portions. Omit to use grams (${GRAM_UNIT}).`),
+          .describe(`Unit id from get_food_portions. Omit to use grams (${GRAM_UNIT}); for millilitres explicitly supply the matching unit ID.`),
         meal: z.enum(MEAL_IDS).describe(mealDescription),
         date: z.string().optional().describe(dateDescription),
       },

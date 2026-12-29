@@ -277,7 +277,7 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
   .client { font-size: .85rem; color: #777; margin-top: 1.5rem; border-top: 1px solid #ddd; padding-top: .75rem; }
 </style></head><body>
 <h1>Connect to your food diary</h1>
-<p>This grants access to log food into your kaloricketabulky.cz account.</p>
+<p>This grants access to log food into your Kalorické tabuľky account.</p>
 ${error ? `<div class="error">${escapeHtml(error)}</div>` : ''}
 <form method="POST">
   ${hidden('client_id', client.client_id)}

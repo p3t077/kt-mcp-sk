@@ -1,4 +1,12 @@
-# kt-mcp
+# kt-mcp-sk
+
+Slovenský fork pôvodného projektu [stany9g/kt-mcp](https://github.com/stany9g/kt-mcp), s licenciou MIT (pozri LICENSE). Predvolený upstream je `https://www.kaloricketabulky.sk`. Pre české API nastavte `KT_BASE_URL=https://www.kaloricketabulky.cz`. Vyhľadávanie preferuje slovenčinu s českou zálohou na úrovni AI klienta. Pri tekutinách použite jednotku ml z get_food_portions.
+
+Neoficiálna integrácia, bez schválenia Dine4Fit. MIT licencia sa týka kódu, nie databázy potravín ani oprávnenia používať neoficiálne API; dodržujte podmienky služby.
+
+Docker image (po úspešnom publikovaní): `ghcr.io/p3t077/kt-mcp-sk:latest`. Pri migrácii zachovajte PUBLIC_URL, STATE_DIR, existujúci volume a prihlasovacie údaje. Nikdy nezverejňujte .env ani OAuth stav.
+
+Nasleduje pôvodná dokumentácia upstream projektu (niektoré odkazy a príklady používajú českú doménu).
 
 **🇨🇿 Česky** · [🇬🇧 English](README.en.md)
 

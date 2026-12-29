@@ -14,6 +14,7 @@ ENV NODE_ENV=production
 COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
+COPY LICENSE ./LICENSE
 
 # Token state lives on a volume so a redeploy doesn't force re-authorizing
 # the connector in Claude.
