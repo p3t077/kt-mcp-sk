@@ -18,15 +18,8 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - name: Resolve patched dependencies (PR diagnostics)
-        if: github.event_name == 'pull_request'
-        run: |
-          npm audit fix --package-lock-only --ignore-scripts || true
-          cat package-lock.json
-          npm ci
       - name: Audit production dependencies
-        run: npm audit --omit=dev --json
-        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
       - name: Audit all dependencies
         run: npm audit --json
         continue-on-error: true
