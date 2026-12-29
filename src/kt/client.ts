@@ -561,19 +561,59 @@ export class KtClient {
     await this.authed('/user/meal/add?format=json&=', { method: 'POST', body: payload });
   }
 
-  /** Read the existing meal-add form without changing the saved recipe or diary. */
-  async getMealDetail(mealId: string): Promise<{id:string; title:string; ingredients:Array<{foodId:string;title:string;amount:number;unitId:string;energy:number|null}>}> {
-    const saved = (await this.listMeals()).find(m => m.id === mealId);
-    if (!saved) throw new KtError('Saved recipe not found');
-    const form = await this.authed(`/user/meal/add/form/${encodeURIComponent(mealId)}?format=json`) as Record<string, unknown>;
-    if (!form || !Array.isArray(form.foodstuff) || !form.foodstuff.length) throw new KtError('Unexpected or empty recipe form; no changes made');
-    return {id:mealId,title:saved.title,ingredients:form.foodstuff.map((raw:unknown) => {
-      if (!raw || typeof raw !== 'object') throw new KtError('Invalid ingredient');
-      const row = raw as Record<string,unknown>;
-      const amount = parseCzechNumber(row.count);
-      if (typeof row.foodstuffGuid !== 'string' || typeof row.selectedUnitGuid !== 'string' || amount === null || amount <= 0) throw new KtError('Unrecognized recipe ingredient format; no changes made');
-      return {foodId:row.foodstuffGuid,title:String(row.title ?? ''),amount,unitId:row.selectedUnitGuid,energy:parseCzechNumber(row.energy)};
-    })};
+  /** Use the captured settings edit form: amounts are unitCount, not count. */
+  private async getMealEditForm(mealId:string): Promise<Record<string,unknown> & {items:Record<string,unknown>[]}> {
+    if (!(await this.listMeals()).some(m=>m.id===mealId)) throw new KtError('Saved recipe not found');
+    const form = await this.authed(`/user/settings/meal/edit/form/${encodeURIComponent(mealId)}/?format=json`) as Record<string,unknown>;
+    if (!form || form.guid!==mealId || !Array.isArray(form.items) || !form.items.length) throw new KtError('Unexpected or empty recipe edit form; no changes made');
+    for (const raw of form.items) {
+      if (!raw || typeof raw!=='object' || typeof raw.guid!=='string' || typeof raw.selectedUnitGuid!=='string' || !Array.isArray(raw.units) || (parseCzechNumber(raw.unitCount)??0)<=0) throw new KtError('Unrecognized recipe ingredient format; no changes made');
+    }
+    return form as Record<string,unknown> & {items:Record<string,unknown>[]};
+  }
+
+  async getMealDetail(mealId:string) {
+    const form=await this.getMealEditForm(mealId);
+    const detail=await this.authed(`/recipe/detail/${encodeURIComponent(mealId)}?format=json&unit=null&multiplier=null`) as Record<string,unknown>;
+    if (!detail || detail.id!==mealId || !Array.isArray(detail.content)) throw new KtError('Unexpected recipe detail');
+    const nutrients=(row:Record<string,unknown>)=>({
+      energy:parseCzechNumber(row.energy),energyUnit:row.energyUnit,
+      protein:parseCzechNumber(row.protein),carbs:parseCzechNumber(row.carbohydrate),
+      fat:parseCzechNumber(row.fat),fibre:parseCzechNumber(row.fiber),sugar:parseCzechNumber(row.sugar),
+      saturatedFat:parseCzechNumber(row.saturatedFattyAcid),salt:parseCzechNumber(row.salt)
+    });
+    return {id:mealId,title:String(form.title),portions:parseCzechNumber(form.portions),totalWeight:parseCzechNumber(detail.totalWeight),nutrition:nutrients(detail),
+      ingredients:form.items.map((row,index)=>({index,foodId:String(row.guid),title:String(row.title??''),amount:parseCzechNumber(row.unitCount)!,unitId:String(row.selectedUnitGuid),unitLabel:row.originalRecipeUnit,units:row.units,
+        nutritionPerBaseUnit:nutrients(row)}))};
+  }
+
+  /** Patch only confirmed editable fields; preserve all other form fields verbatim. */
+  async updateMeal(args:{mealId:string;title?:string;changes?:Array<{index:number;foodId:string;amount?:number;unitId?:string;remove?:boolean}>}) {
+    const form=await this.getMealEditForm(args.mealId);
+    if (args.title!==undefined && !args.title.trim()) throw new KtError('Recipe title must not be empty');
+    const changes=args.changes??[];
+    if (args.title===undefined && !changes.length) throw new KtError('No changes requested');
+    const seen=new Set<number>();
+    for (const change of changes) {
+      const row=form.items[change.index];
+      if (!Number.isInteger(change.index)||!row||row.guid!==change.foodId||seen.has(change.index)) throw new KtError('Ingredient index/id mismatch or repeated index; reload detail');
+      seen.add(change.index);
+      if (change.remove && (change.amount!==undefined||change.unitId!==undefined)) throw new KtError('Remove cannot be combined with quantity changes');
+      if (!change.remove && change.amount===undefined && change.unitId===undefined) throw new KtError('No ingredient change specified');
+      if (change.amount!==undefined && (!Number.isFinite(change.amount)||change.amount<=0)) throw new KtError('Amount must be positive');
+      if (change.unitId!==undefined && !(row.units as Array<{id?:string}>).some(u=>u.id===change.unitId)) throw new KtError('Unit is not available for ingredient');
+    }
+    const items=form.items.flatMap((row,index)=>{
+      const change=changes.find(c=>c.index===index);
+      if (change?.remove) return [];
+      return [{...row,...(change?.amount!==undefined?{unitCount:String(change.amount)}:{}),...(change?.unitId!==undefined?{selectedUnitGuid:change.unitId}:{})}];
+    });
+    if (!items.length) throw new KtError('Cannot remove all recipe ingredients');
+    const payload={...form,title:args.title??form.title,items:items.map((row,index)=>({...row,preference:index}))};
+    // The browser sends the entire edit form and returns the same saved recipe ID.
+    const result=await this.authed(`/user/settings/meal/detail/edit/${encodeURIComponent(args.mealId)}?format=json`,{method:'POST',body:payload});
+    if (result!==args.mealId) throw new KtError('Recipe update outcome uncertain; reload before retrying');
+    return {updated:true,id:args.mealId,title:payload.title,ingredientCount:items.length};
   }
 
   /** Calculate or log a fraction as scaled individual ingredients, not as a saved recipe entry. */
