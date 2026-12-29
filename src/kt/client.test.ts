@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { formatCzechDate, parseCzechNumber, resolveKtBaseUrl } from './client.js';
+import { baseUnitOf, formatCzechDate, parseCzechNumber, resolveKtBaseUrl } from './client.js';
 
 test('parses Czech decimal commas', () => {
   assert.equal(parseCzechNumber('20,43'), 20.43);
@@ -41,4 +41,9 @@ test('rejects origins that could receive credentials outside the supported API',
   for (const url of ['http://www.kaloricketabulky.sk', 'https://example.com', 'https://www.kaloricketabulky.sk/path', 'https://www.kaloricketabulky.sk?x=1', 'https://user@www.kaloricketabulky.sk']) {
     assert.throws(() => resolveKtBaseUrl(url));
   }
+});
+
+test('selects grams or millilitres instead of a larger default portion', () => {
+  assert.equal(baseUnitOf([{id:'cup',title:'250 ml',grams:250},{id:'0000000000000002',title:'1 ml',grams:1}]), '0000000000000002');
+  assert.equal(baseUnitOf([{id:'piece',title:'55 g',grams:55},{id:'0000000000000001',title:'1 g',grams:1}]), '0000000000000001');
 });
