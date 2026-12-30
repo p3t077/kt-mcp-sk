@@ -45,7 +45,8 @@ export class DiaryBatch {
     }
   }
   private save(key:string,value:RecordState){
-    const next=Object.assign(Object.create(null),this.records,{[key]:value});
+    const next:Record<string,RecordState>=Object.assign(Object.create(null),this.records);
+    next[key]=value;
     if(this.path){
       mkdirSync(dirname(this.path),{recursive:true});
       const tmp=this.path+'.tmp';
