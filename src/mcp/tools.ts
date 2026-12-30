@@ -10,6 +10,8 @@ import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { baseUnitOf, GRAM_UNIT, KtClient, MEALS, type MealId, todayCzech } from '../kt/client.js';
 
+import { DiaryBatch } from '../kt/batch.js';
+
 const MEAL_IDS = Object.keys(MEALS) as [MealId, ...MealId[]];
 
 const mealDescription = `Which meal slot to file the entry under: ${Object.entries(MEALS)
@@ -50,7 +52,7 @@ function guard<Args>(name: string, fn: (args: Args) => Promise<ReturnType<typeof
   };
 }
 
-export function registerTools(server: McpServer, kt: KtClient): void {
+export function registerTools(server: McpServer, kt: KtClient, batch: DiaryBatch): void {
   server.registerTool(
     'search_food',
     {
@@ -136,23 +138,37 @@ export function registerTools(server: McpServer, kt: KtClient): void {
           .describe(`Unit id from get_food_portions. Omit to use the food's base unit: grams for solids, millilitres for liquids.`),
         meal: z.enum(MEAL_IDS).describe(mealDescription),
         date: z.string().optional().describe(dateDescription),
+        request_id: z.string().min(1).max(128).optional().describe('Stable unique ID for this logical request; reuse on retries.'),
+        allow_duplicate: z.boolean().optional().describe('Only true for explicitly authorized repeat, with a new request ID.'),
+
       },
       annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    guard('log_food', async ({ food_id, amount, unit_id, meal, date }) => {
-      const unit = unit_id ?? baseUnitOf((await kt.getFoodDetail(food_id)).units);
-      await kt.logFood({ foodId: food_id, amount, unitId: unit, meal, date });
-      // The write has landed; a failed read-back must not become a tool error,
-      // or the model retries and logs the food twice.
-      const nutrition = await kt.getNutrition(food_id, amount, unit).catch(() => null);
-      return json({
-        logged: true,
-        meal: MEALS[meal],
-        date: date ?? todayCzech(),
-        amount,
-        nutrition,
-      });
-    }),
+    guard('log_food', async ({food_id,amount,unit_id,meal,date,request_id,allow_duplicate}) => json(await batch.run({items:[{kind:'food',foodId:food_id,amount,unitId:unit_id}],meal,date,requestId:request_id,allowDuplicate:allow_duplicate}))),
+  );
+
+  server.registerTool(
+    'log_foods_batch',
+    {
+      title:'Log multiple foods or recipe portions together',
+      description:'Prefer this for a multi-component meal. Prevalidates all items and checks existing diary entries. Uses one serialized request and verified rollback of known new entries on failure; upstream is not transactional. Use preview=true for read-only check. Stable request_id is required for writes. Reuse it for retries; uncertain results require manual reconciliation. Never automatically repeat a duplicate.',
+      inputSchema:{
+        items:z.array(z.discriminatedUnion('kind',[
+          z.object({kind:z.literal('food'),food_id:z.string().min(1),amount:z.number().positive(),unit_id:z.string().optional()}),
+          z.object({kind:z.literal('recipe'),meal_id:z.string().min(1),fraction:z.number().positive().max(1)}),
+        ])).min(1).max(30),
+        meal:z.enum(MEAL_IDS).describe(mealDescription),
+        date:z.string().optional().describe(dateDescription),
+        request_id:z.string().min(1).max(128),
+        allow_duplicate:z.boolean().optional(),
+        preview:z.boolean().optional(),
+      },
+      annotations:{destructiveHint:false,idempotentHint:true,openWorldHint:true},
+    },
+    guard('log_foods_batch',async({items,meal,date,request_id,allow_duplicate,preview})=>json(await batch.run({
+      items:items.map(i=>i.kind==='food'?{kind:'food',foodId:i.food_id,amount:i.amount,unitId:i.unit_id}:{kind:'recipe',mealId:i.meal_id,fraction:i.fraction}),
+      meal,date,requestId:request_id,allowDuplicate:allow_duplicate,preview,
+    }))),
   );
 
   server.registerTool(
@@ -284,10 +300,13 @@ export function registerTools(server: McpServer, kt: KtClient): void {
         fraction: z.number().positive().max(1),
         meal: z.enum(MEAL_IDS).describe(mealDescription),
         date: z.string().optional().describe(dateDescription),
+        request_id: z.string().min(1).max(128).optional().describe('Stable unique ID for this logical request; reuse on retries.'),
+        allow_duplicate: z.boolean().optional().describe('Only true for explicitly authorized repeat, with a new request ID.'),
+
       },
       annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    guard('log_meal_fraction', async ({meal_id,fraction,meal,date}) => json(await kt.mealFraction({mealId:meal_id,fraction,meal,date}))),
+    guard('log_meal_fraction', async ({meal_id,fraction,meal,date,request_id,allow_duplicate}) => json(await batch.run({items:[{kind:'recipe',mealId:meal_id,fraction:fraction}],meal,date,requestId:request_id,allowDuplicate:allow_duplicate}))),
   );
 
   server.registerTool(
@@ -301,21 +320,13 @@ export function registerTools(server: McpServer, kt: KtClient): void {
         meal_id: z.string().min(1).describe('Recipe id from list_my_meals.'),
         meal: z.enum(MEAL_IDS).describe(mealDescription),
         date: z.string().optional().describe(dateDescription),
+        request_id: z.string().min(1).max(128).optional().describe('Stable unique ID for this logical request; reuse on retries.'),
+        allow_duplicate: z.boolean().optional().describe('Only true for explicitly authorized repeat, with a new request ID.'),
+
       },
       annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    guard('log_meal', async ({ meal_id, meal, date }) => {
-      await kt.logMeal({ mealId: meal_id, meal, date });
-      // Same as log_food: the diary entry exists, so the read-back may not fail the tool.
-      const logged = (await kt.listMeals().catch(() => [])).find(m => m.id === meal_id);
-      return json({
-        logged: true,
-        recipe: logged?.title ?? meal_id,
-        energy: logged && logged.energy !== null ? `${logged.energy} ${logged.energyUnit}` : null,
-        meal: MEALS[meal],
-        date: date ?? todayCzech(),
-      });
-    }),
+    guard('log_meal', async ({meal_id,meal,date,request_id,allow_duplicate}) => json(await batch.run({items:[{kind:'recipe',mealId:meal_id,fraction:1}],meal,date,requestId:request_id,allowDuplicate:allow_duplicate}))),
   );
 
   server.registerTool(

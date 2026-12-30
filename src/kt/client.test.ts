@@ -115,7 +115,7 @@ test('native fraction scales counts, preserves originals and verifies a single d
     if(path.startsWith('/user/recipe/add?')){writes.push(init?.body);return {code:0};}
     throw new Error('Unexpected route');
   });
-  t.mock.method(kt,'getDiary',async()=>({times:[{id:'1',foodstuff:writes.length?[{id:'new',title:'Bread',energy:'402'}]:[]}]}));
+  t.mock.method(kt,'getDiary',async()=>({times:[{id:'1',foodstuff:writes.length?[{id:'new',guidType:'recipe',title:'Bread',energy:'402'}]:[]}]}));
   const preview=await kt.mealFraction({mealId:'recipe',fraction:0.25});
   assert.equal(preview.status,'preview');
   assert.equal(preview.items[0]?.amount,0.75);

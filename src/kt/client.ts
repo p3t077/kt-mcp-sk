@@ -195,7 +195,26 @@ export function mergeFoodSearchRows(publicRows: unknown[], accountRows: unknown[
   return merged.slice(0, limit);
 }
 
+// Display aliases only. Keep upstream IDs and original forms intact.
+// Public search titles are retained by exact ID, never by approximate names.
+export function slovakFoodTitle(title:string):string {
+  const aliases:Record<string,string>={'vejce slepičí':'slepačie vajce','vejce na tvrdo':'vajce natvrdo','mléko polotučné 1,5% tuku':'mlieko polotučné 1,5%','hovězí maso dušené':'hovädzie mäso dusené','rajčata':'paradajky','okurka':'uhorka','mrkev':'mrkva','cibule':'cibuľa','ovesné vločky':'ovsené vločky','skořice mletá':'škorica mletá','máslo':'maslo','banán':'banán','bageta':'bageta','med včelí':'včelí med','brambory vařené':'varené zemiaky','kuřecí prsa':'kuracie prsia'};
+  return aliases[title.toLowerCase()]??title;
+}
+export function slovakUnitLabel(label:string):string {
+  const aliases:Record<string,string>={'velký kus':'veľký kus','malý kus':'malý kus','balení':'balenie','porce':'porcia','lžička':'lyžička','lžíce':'lyžica','plátek':'plátok'};
+  return label.replace(/(?<![\p{L}\p{N}])(?:velký kus|malý kus|balení|porce|lžička|lžíce|plátek)(?![\p{L}\p{N}])/gu,word=>aliases[word]??word);
+}
+
 export class KtClient {
+  private localizedTitles = new Map<string,string>();
+  private rememberTitle(id:string,title:string){
+    if(this.localizedTitles.size>=5000&&!this.localizedTitles.has(id))this.localizedTitles.delete(this.localizedTitles.keys().next().value!);
+    this.localizedTitles.set(id,slovakFoodTitle(title));
+  }
+  private displayTitle(id:string,title:string){return BASE.endsWith('.sk')?(this.localizedTitles.get(id)??slovakFoodTitle(title)):title;}
+  private displayUnit(label:string){return BASE.endsWith('.sk')?slovakUnitLabel(label):label;}
+
   private cookie: string | null = null;
   private loginInFlight: Promise<void> | null = null;
 
@@ -305,9 +324,14 @@ export class KtClient {
     }
     const rows = mergeFoodSearchRows(pub.status === 'fulfilled' ? pub.value : [],
       account.status === 'fulfilled' ? account.value : [], limit);
+    if(BASE.endsWith('.sk')&&pub.status==='fulfilled'){
+      for(const row of pub.value){
+        if(row&&typeof row==='object'&&row.clazz==='foodstuff'&&typeof row.id==='string'&&typeof row.title==='string')this.rememberTitle(row.id,row.title);
+      }
+    }
     return rows.map(row => ({
       id: String(row['id']),
-      title: String(row['title']),
+      title: this.displayTitle(String(row['id']),String(row['title'])),
       energyPer100: parseCzechNumber(row['value']),
       energyUnit: typeof row['energyUnit'] === 'string' ? row['energyUnit'] : 'kcal',
       baseUnit: typeof row['unit'] === 'string' ? row['unit'] : 'g',
@@ -332,7 +356,7 @@ export class KtClient {
       .filter((u): u is Record<string, unknown> => !!u && typeof u === 'object')
       .map(u => ({
         id: String(u['id']),
-        title: String(u['title']),
+        title: this.displayUnit(String(u['title'])),
         grams: parseCzechNumber(u['multiplier']) ?? 0,
       }));
     // The site echoes back whatever guid is requested, even for foods that do
@@ -343,7 +367,7 @@ export class KtClient {
 
     return {
       id: form['guid'],
-      title: String(form['title'] ?? ''),
+      title: this.displayTitle(foodId,String(form['title'] ?? '')),
       units,
       defaultUnitId: typeof form['unitGuid'] === 'string' ? form['unitGuid'] : GRAM_UNIT,
       defaultAmount: parseCzechNumber(form['multiplier']) ?? 100,
@@ -361,7 +385,7 @@ export class KtClient {
     const f = food as Record<string, unknown>;
 
     return {
-      title: String(f['title'] ?? ''),
+      title: this.displayTitle(foodId,String(f['title'] ?? '')),
       energy: parseCzechNumber(f['energy']),
       energyUnit: typeof data['energyUnit'] === 'string' ? data['energyUnit'] : 'kcal',
       protein: parseCzechNumber(f['protein']),
@@ -504,7 +528,14 @@ export class KtClient {
     const failures:string[]=[];
     for(const meal of candidates){
       if(!ingredients.length){
-        hits.push({...meal,score:meal.titleScore,matchedIngredients:[] as string[]});
+        // Inspect same-title candidates so the assistant can distinguish
+        // different recipes sharing a title without guessing from calories.
+        const ambiguous=meals.filter(m=>normalizeRecipeText(m.title)===normalizeRecipeText(meal.title)).length>1;
+        if(!ambiguous){hits.push({...meal,score:meal.titleScore,matchedIngredients:[] as string[],ingredientDetails:undefined});continue;}
+        try{
+          const form=await this.getMealEditForm(meal.id,meals);
+          hits.push({...meal,score:meal.titleScore,matchedIngredients:[] as string[],ingredientDetails:form.items.map(row=>({foodId:row.guid,title:this.displayTitle(String(row.guid),String(row.title??'')),amount:parseCzechNumber(row.unitCount),unitId:row.selectedUnitGuid}))});
+        }catch{failures.push(meal.id);hits.push({...meal,score:meal.titleScore,matchedIngredients:[] as string[],ingredientDetails:undefined});}
         continue;
       }
       try{
@@ -512,7 +543,7 @@ export class KtClient {
         const names=form.items.map(row=>String(row.title??''));
         const matched=ingredients.filter(term=>names.some(name=>recipeTextScore(term,name)>0));
         if((args.matchAll!==false&&matched.length!==ingredients.length)||!matched.length)continue;
-        hits.push({...meal,score:meal.titleScore+matched.length*100,matchedIngredients:matched});
+        hits.push({...meal,score:meal.titleScore+matched.length*100,matchedIngredients:matched,ingredientDetails:form.items.map(row=>({foodId:row.guid,title:this.displayTitle(String(row.guid),String(row.title??'')),amount:parseCzechNumber(row.unitCount),unitId:row.selectedUnitGuid}))});
       }catch{
         failures.push(meal.id);
       }
@@ -641,7 +672,7 @@ export class KtClient {
       saturatedFat:parseCzechNumber(row.saturatedFattyAcid),salt:parseCzechNumber(row.salt)
     });
     return {id:mealId,title:String(form.title),portions:parseCzechNumber(form.portions),totalWeight:parseCzechNumber(detail.totalWeight),nutrition:nutrients(detail),
-      ingredients:form.items.map((row,index)=>({index,foodId:String(row.guid),title:String(row.title??''),amount:parseCzechNumber(row.unitCount)!,unitId:String(row.selectedUnitGuid),unitLabel:row.originalRecipeUnit,units:row.units,
+      ingredients:form.items.map((row,index)=>({index,foodId:String(row.guid),title:this.displayTitle(String(row.guid),String(row.title??'')),amount:parseCzechNumber(row.unitCount)!,unitId:String(row.selectedUnitGuid),unitLabel:typeof row.originalRecipeUnit==='string'?this.displayUnit(row.originalRecipeUnit):row.originalRecipeUnit,units:(row.units as Record<string,unknown>[]).map(u=>({...u,title:typeof u.title==='string'?this.displayUnit(u.title):u.title})),
         nutritionPerBaseUnit:nutrients(row)}))};
   }
 
@@ -713,7 +744,7 @@ export class KtClient {
       return {...preview,status:'uncertain',note:'Write may have succeeded. Read diary before retrying.'};
     }
     try {
-      const added=(await readSlot()).filter(r=>!before.has(r.id)&&r.title===detail.title);
+      const added=(await readSlot()).filter(r=>!before.has(r.id)&&(r.guidType===args.mealId||r.guidUserMeal===args.mealId));
       const expected=detail.nutrition.energy===null?null:detail.nutrition.energy*args.fraction;
       const entry=added.length===1?added[0]:undefined;
       const actual=entry?parseCzechNumber(entry.energy):null;
