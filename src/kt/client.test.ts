@@ -148,7 +148,7 @@ test('recipe edits preserve captured fields and patch only requested ingredients
 test('saved recipe title search normalizes accents and Slovak/Czech terms',()=>{
   assert.equal(normalizeRecipeText('Trhané hovězí'), 'trhane hovadzie');
   assert.equal(recipeTextScore('trhané hovädzie','Trhané hovězí'),100);
-  assert.equal(recipeTextScore('banánový chlieb','Banana bread'),0); // no unsupported translation
+  assert.equal(recipeTextScore('banánový chlieb','Banana bread'),100); // explicit bilingual aliases
   assert.ok(recipeTextScore('hovädzie','Trhané hovězí so zeleninou')>0);
   assert.equal(recipeTextScore('med','Medovník'),0);
 });
