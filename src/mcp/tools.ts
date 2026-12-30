@@ -56,7 +56,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
     {
       title: 'Search foods',
       description:
-        'Find foods in the Kalorické tabuľky database by name or barcode. Use this for individual foods and actual recipe ingredients. For homemade cooked dishes or components, call list_my_meals first; do not silently substitute generic cooked foods for a known recipe. ' +
+        'Find foods in the Kalorické tabuľky database by name or barcode. Use this for individual foods and actual recipe ingredients. For homemade cooked dishes or components, call search_my_meals first (or list_my_meals for a complete overview); do not silently substitute generic cooked foods for a known recipe. ' +
         'Combines public and signed-in search results, with public localized results first. Prefer exact food identity; for ordinary ingredients use generic entries, not branded substitutes. Prefer Slovak names when equivalent, and retry with Czech terms if needed. ' +
         'A 13-digit EAN barcode also works and resolves to the exact product.',
       inputSchema: {
@@ -214,10 +214,26 @@ export function registerTools(server: McpServer, kt: KtClient): void {
   );
 
   server.registerTool(
+    'search_my_meals',
+    {
+      title: 'Search saved recipes by name or actual ingredients',
+      description: 'Prefer this before logging a homemade dish or reusable homemade component. Search by short recipe name (Slovak/Czech, accents optional), or supply ingredient names to inspect actual recipe contents. Ingredient search can be slower because it reads saved recipe forms. Matches are candidates, not proof of identity; call get_meal_detail before logging. No writes. A result marked incomplete must not be treated as proof that no recipe exists.',
+      inputSchema: {
+        query: z.string().max(200).optional(),
+        ingredients: z.array(z.string().min(1).max(100)).max(10).optional(),
+        match_all: z.boolean().optional().describe('Require all ingredient terms by default; false allows any.'),
+        limit: z.number().int().min(1).max(25).optional(),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    guard('search_my_meals', async ({query,ingredients,match_all,limit}) => json(await kt.searchMeals({query,ingredients,matchAll:match_all,limit}))),
+  );
+
+  server.registerTool(
     'get_meal_detail',
     {
       title: 'Read saved recipe ingredients',
-      description: 'Read ingredient IDs, quantities, units and total nutrition of a saved recipe. Find its ID using list_my_meals and verify it matches the actual homemade dish before logging. Total ingredient weight is not necessarily cooked weight. Does not change the recipe.',
+      description: 'Read ingredient IDs, quantities, units and total nutrition of a saved recipe. Find its ID using search_my_meals or list_my_meals and verify it matches the actual homemade dish before logging. Total ingredient weight is not necessarily cooked weight. Does not change the recipe.',
       inputSchema: { meal_id: z.string().min(1) },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },

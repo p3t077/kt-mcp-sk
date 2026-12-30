@@ -12,6 +12,25 @@
 
 import { createHash } from 'node:crypto';
 
+// Accent-insensitive matching, with a small explicit Slovak/Czech vocabulary.
+// No arbitrary fuzzy substring matches: short words must match whole tokens.
+export function normalizeRecipeText(value:string):string {
+  const aliases:Record<string,string>={hovezi:'hovadzie',hovadzie:'hovadzie',hoveziho:'hovadzie',hovadzieho:'hovadzie',trhaneho:'trhane',kureci:'kuracie',kure:'kurca',kura:'kurca',veprove:'bravcove',veproveho:'bravcove',bravcoveho:'bravcove',vejce:'vajce',vajcia:'vajce',vajec:'vajce',mrkev:'mrkva',mrkvy:'mrkva',cibule:'cibula',cibulou:'cibula',ovesne:'ovsene',skorice:'skorica',rajce:'paradajka',rajcata:'paradajka',paradajky:'paradajka',brambory:'zemiaky',brambor:'zemiaky',zemiakov:'zemiaky',domaci:'domace',domaca:'domace',domacy:'domace',duseneho:'dusene',banany:'banan',bananu:'banan',bananovy:'banan',banana:'banan',bread:'chlieb',chleb:'chlieb'};
+  return value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/).map(w=>aliases[w]??w).join(' ');
+}
+export function recipeTextScore(query:string,title:string):number {
+  const q=normalizeRecipeText(query),t=normalizeRecipeText(title);
+  if(!q||!t)return 0;
+  if(q===t)return 100;
+  const tokens=q.split(' ').filter(w=>!['s','so','z','zo','na','a','the','with'].includes(w));
+  const words=t.split(' ');
+  if(!tokens.length)return 0;
+  if(tokens.every(w=>words.includes(w)))return 80;
+  if(tokens.every(w=>words.some(v=>w.length>=4&&v.startsWith(w))))return 60;
+  return 0;
+}
+
+
 /** Restrict the API origin to the two supported official sites. */
 export function resolveKtBaseUrl(value = 'https://www.kaloricketabulky.sk'): string {
   const url = new URL(value);
@@ -466,6 +485,45 @@ export class KtClient {
   }
 
   /**
+   * Read-only ranked search of saved recipes. Optional ingredient criteria are
+   * matched against actual recipe forms, not inferred from recipe titles.
+   * The upstream list currently requests at most 100 records; expose that limit.
+   */
+  async searchMeals(args:{query?:string;ingredients?:string[];limit?:number;matchAll?:boolean}) {
+    const query=normalizeRecipeText(args.query??'');
+    const ingredients=(args.ingredients??[]).map(normalizeRecipeText).filter(Boolean);
+    const limit=args.limit??10;
+    if(!query&&!ingredients.length)throw new KtError('Provide a recipe name or ingredient');
+    if(!Number.isInteger(limit)||limit<1||limit>25||ingredients.length>10)throw new KtError('Invalid recipe search limits');
+    const meals=await this.listMeals();
+    const ranked=meals.map(meal=>({...meal,titleScore:query?recipeTextScore(query,meal.title):0}));
+    // Do not discard title mismatches when ingredients are requested: a recipe
+    // called "Sunday lunch" may contain the requested ingredients.
+    const candidates=ranked.filter(m=>ingredients.length||m.titleScore>0).sort((a,b)=>b.titleScore-a.titleScore||a.title.localeCompare(b.title));
+    const hits=[];
+    const failures:string[]=[];
+    for(const meal of candidates){
+      if(!ingredients.length){
+        hits.push({...meal,score:meal.titleScore,matchedIngredients:[] as string[]});
+        continue;
+      }
+      try{
+        const form=await this.getMealEditForm(meal.id, meals);
+        const names=form.items.map(row=>String(row.title??''));
+        const matched=ingredients.filter(term=>names.some(name=>recipeTextScore(term,name)>0));
+        if((args.matchAll!==false&&matched.length!==ingredients.length)||!matched.length)continue;
+        hits.push({...meal,score:meal.titleScore+matched.length*100,matchedIngredients:matched});
+      }catch{
+        failures.push(meal.id);
+      }
+    }
+    hits.sort((a,b)=>b.score-a.score||a.title.localeCompare(b.title));
+    return {results:hits.slice(0,limit),matchedCount:hits.length,scannedCount:candidates.length,availableCount:meals.length,
+      complete:failures.length===0&&meals.length<100,failedRecipeIds:failures,
+      note:'Ranked text matches, not proof of recipe identity. Inspect get_meal_detail before logging. Search covers the upstream list of up to 100 recipes.'};
+  }
+
+  /**
    * Builds one ingredient entry for a recipe payload.
    *
    * The site expects each ingredient to carry its own full unit list, so we
@@ -562,8 +620,8 @@ export class KtClient {
   }
 
   /** Use the captured settings edit form: amounts are unitCount, not count. */
-  private async getMealEditForm(mealId:string): Promise<Record<string,unknown> & {items:Record<string,unknown>[]}> {
-    if (!(await this.listMeals()).some(m=>m.id===mealId)) throw new KtError('Saved recipe not found');
+  private async getMealEditForm(mealId:string, knownMeals?:MealSummary[]): Promise<Record<string,unknown> & {items:Record<string,unknown>[]}> {
+    if (!(knownMeals??await this.listMeals()).some(m=>m.id===mealId)) throw new KtError('Saved recipe not found');
     const form = await this.authed(`/user/settings/meal/edit/form/${encodeURIComponent(mealId)}/?format=json`) as Record<string,unknown>;
     if (!form || form.guid!==mealId || !Array.isArray(form.items) || !form.items.length) throw new KtError('Unexpected or empty recipe edit form; no changes made');
     for (const raw of form.items) {

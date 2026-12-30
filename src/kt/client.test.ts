@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { mergeFoodSearchRows, KtClient, baseUnitOf, formatCzechDate, parseCzechNumber, resolveKtBaseUrl } from './client.js';
+import { normalizeRecipeText, recipeTextScore, mergeFoodSearchRows, KtClient, baseUnitOf, formatCzechDate, parseCzechNumber, resolveKtBaseUrl } from './client.js';
 
 test('parses Czech decimal commas', () => {
   assert.equal(parseCzechNumber('20,43'), 20.43);
@@ -143,4 +143,40 @@ test('recipe edits preserve captured fields and patch only requested ingredients
   assert.equal(writes.length,0);
   await kt.updateMeal({mealId:'recipe',changes:[{index:1,foodId:'honey',amount:31}]});
   assert.deepEqual(writes,[{...form,items:[form.items[0],{...form.items[1],unitCount:'31'}]}]);
+});
+
+test('saved recipe title search normalizes accents and Slovak/Czech terms',()=>{
+  assert.equal(normalizeRecipeText('Trhané hovězí'), 'trhane hovadzie');
+  assert.equal(recipeTextScore('trhané hovädzie','Trhané hovězí'),100);
+  assert.equal(recipeTextScore('banánový chlieb','Banana bread'),100); // explicit bilingual aliases
+  assert.ok(recipeTextScore('hovädzie','Trhané hovězí so zeleninou')>0);
+  assert.equal(recipeTextScore('med','Medovník'),0);
+});
+
+test('saved recipe search inspects actual ingredients, exposes failures, and does not write',async(t)=>{
+  const kt=new KtClient({email:'test@example.com',password:'fake'});
+  const meals=[
+    {id:'a',title:'Trhané hovězí',energy:800,energyUnit:'kcal',portions:1},
+    {id:'b',title:'Nedeľný obed',energy:400,energyUnit:'kcal',portions:1},
+    {id:'c',title:'Unavailable',energy:100,energyUnit:'kcal',portions:1}
+  ];
+  t.mock.method(kt,'listMeals',async()=>meals);
+  const calls:string[]=[];
+  t.mock.method(kt as unknown as {authed:()=>Promise<unknown>},'authed',async(path:string)=>{
+    calls.push(path);
+    const id=path.split('/edit/form/')[1]?.split('/')[0];
+    if(id==='c')throw new Error('Unavailable');
+    return {guid:id,items:[{guid:'food',title:id==='a'?'hovězí maso':'mrkev',unitCount:100,selectedUnitGuid:'g',units:[{id:'g'}]},{guid:'onion',title:'cibule',unitCount:30,selectedUnitGuid:'g',units:[{id:'g'}]}]};
+  });
+  const title=await kt.searchMeals({query:'trhané hovädzie'});
+  assert.equal(title.results[0]?.id,'a');
+  assert.equal(calls.length,0);
+  const ingredients=await kt.searchMeals({ingredients:['mrkva','cibuľa']});
+  assert.deepEqual(ingredients.results.map(x=>x.id),['b']);
+  assert.equal(ingredients.complete,false);
+  assert.deepEqual(ingredients.failedRecipeIds,['c']);
+  assert.equal(calls.length,3);
+  const any=await kt.searchMeals({ingredients:['hovädzie','mrkva'],matchAll:false});
+  assert.equal(any.matchedCount,2);
+  await assert.rejects(kt.searchMeals({query:'   '}));
 });
