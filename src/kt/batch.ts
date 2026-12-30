@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { KtClient, KtError, baseUnitOf, parseCzechNumber, assertCzechDate, todayCzech, type MealId } from './client.js';
+import { KtClient, KtError, baseUnitOf, parseCzechNumber, assertCzechDate, todayCzech, slovakUnitLabel, type MealId } from './client.js';
 
 export type BatchItem = {kind:'food';foodId:string;amount:number;unitId?:string}|{kind:'recipe';mealId:string;fraction:number};
 type Row=Record<string,unknown>;
@@ -19,12 +19,12 @@ function sameAmount(row:Row,p:Prepared):boolean{
     const m=unit.match(/^([\d.,]+)\s*%$/);
     return !!m&&Math.abs((parseCzechNumber(m[1])??-100)-p.amount*100)<0.011;
   }
-  const m=unit.match(/^([\d.,]+)\s*x\s*(.+)$/);
+  const m=unit.match(/^([\d.,]+)\s*[x×]\s*(.+)$/);
   const amount=m?parseCzechNumber(m[1]):1;
   const label=m?m[2]:unit;
   // Same ID and quantity in the same actual unit; compare labels after
   // conservative normalization (not energy alone).
-  const norm=(s:string)=>s.toLowerCase().replace(/\s+/g,'').replace(/,/g,'.');
+  const norm=(s:string)=>slovakUnitLabel(s.toLowerCase()).replace(/\s+/g,'').replace(/,/g,'.');
   return amount!==null&&Math.abs(amount-p.amount)<0.000001&&norm(label??'')===norm(p.unit);
 }
 function identity(row:Row,p:Prepared){return row.guidType===p.id|| (p.item.kind==='recipe'&&row.guidUserMeal===p.id);}
@@ -69,7 +69,7 @@ export class DiaryBatch {
     const previous=this.records[key];
     if(!args.preview&&previous){
       if(previous.hash!==hash)throw new KtError('Request ID reused with different content');
-      return previous.result;
+      // Explicit keys are durable; implicit keys protect uncertain outcomes and\n      // completed writes only while the matching diary entries remain.\n      if(args.requestId||previous.result.status==='uncertain')return previous.result;\n      if(previous.result.status==='logged'){\n        const existing=slotRows(await this.kt.getDiary(date),args.meal);\n        if(previous.result.entryIds.every(id=>existing.some(r=>r.id===id)))return previous.result;\n      }
     }
     if(!args.preview&&args.allowDuplicate&&!args.requestId)throw new KtError('Intentional duplicate requires a new request ID');
     const prepared:Prepared[]=[];
