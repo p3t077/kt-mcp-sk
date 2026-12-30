@@ -70,7 +70,13 @@ export class DiaryBatch {
     const previous=this.records.get(key);
     if(!args.preview&&previous){
       if(previous.hash!==hash)throw new KtError('Request ID reused with different content');
-      // Explicit keys are durable; implicit keys protect uncertain outcomes and\n      // completed writes only while the matching diary entries remain.\n      if(args.requestId||previous.result.status==='uncertain')return previous.result;\n      if(previous.result.status==='logged'){\n        const existing=slotRows(await this.kt.getDiary(date),args.meal);\n        if(previous.result.entryIds.every(id=>existing.some(r=>r.id===id)))return previous.result;\n      }
+      // Explicit keys are durable; implicit keys protect uncertain outcomes and
+      // completed writes only while the matching diary entries remain.
+      if(args.requestId||previous.result.status==='uncertain')return previous.result;
+      if(previous.result.status==='logged'){
+        const existing=slotRows(await this.kt.getDiary(date),args.meal);
+        if(previous.result.entryIds.every(id=>existing.some(r=>r.id===id)))return previous.result;
+      }
     }
     if(!args.preview&&args.allowDuplicate&&!args.requestId)throw new KtError('Intentional duplicate requires a new request ID');
     const prepared:Prepared[]=[];
