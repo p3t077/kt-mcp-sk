@@ -36,21 +36,21 @@ function verified(row:Row,p:Prepared){const e=parseCzechNumber(row.energy);retur
  * External browser writes cannot be locked: ambiguous new rows are not deleted. */
 export class DiaryBatch {
   private queue:Promise<unknown>=Promise.resolve();
-  private records:Record<string,RecordState>=Object.create(null);
+  private records=new Map<string,RecordState>();
   constructor(private kt:KtClient,private path?:string){
     if(path&&existsSync(path)){
       const data=JSON.parse(readFileSync(path,'utf8'));
       if(!data||typeof data!=='object'||Array.isArray(data))throw new Error('Invalid batch journal');
-      this.records=Object.assign(Object.create(null),data);
+      this.records=new Map(Object.entries(data) as [string,RecordState][]);
     }
   }
   private save(key:string,value:RecordState){
-    const next:Record<string,RecordState>=Object.assign(Object.create(null),this.records);
-    next[key]=value;
+    const next=new Map(this.records);
+    next.set(key,value);
     if(this.path){
       mkdirSync(dirname(this.path),{recursive:true});
       const tmp=this.path+'.tmp';
-      writeFileSync(tmp,JSON.stringify(next),{mode:0o600});
+      writeFileSync(tmp,JSON.stringify(Object.fromEntries(next)),{mode:0o600});
       renameSync(tmp,this.path);
     }
     this.records=next;
@@ -67,7 +67,7 @@ export class DiaryBatch {
     if(args.requestId!==undefined&&!/^[a-zA-Z0-9._:-]{1,128}$/.test(args.requestId))throw new KtError('Invalid request ID');
     const hash=createHash('sha256').update(JSON.stringify({date,meal:args.meal,items:args.items,allowDuplicate:!!args.allowDuplicate})).digest('hex');
     const key=args.requestId?'id:'+args.requestId:'auto:'+hash;
-    const previous=this.records[key];
+    const previous=this.records.get(key);
     if(!args.preview&&previous){
       if(previous.hash!==hash)throw new KtError('Request ID reused with different content');
       // Explicit keys are durable; implicit keys protect uncertain outcomes and\n      // completed writes only while the matching diary entries remain.\n      if(args.requestId||previous.result.status==='uncertain')return previous.result;\n      if(previous.result.status==='logged'){\n        const existing=slotRows(await this.kt.getDiary(date),args.meal);\n        if(previous.result.entryIds.every(id=>existing.some(r=>r.id===id)))return previous.result;\n      }
