@@ -202,7 +202,8 @@ export function slovakFoodTitle(title:string):string {
   return aliases[title.toLowerCase()]??title;
 }
 export function slovakUnitLabel(label:string):string {
-  return label.replace(/\bvelký kus\b/g,'veľký kus').replace(/\bmalý kus\b/g,'malý kus').replace(/\bbalení\b/g,'balenie').replace(/\bporce\b/g,'porcia').replace(/\blžička\b/g,'lyžička').replace(/\blžíce\b/g,'lyžica').replace(/\bplátek\b/g,'plátok');
+  const aliases:Record<string,string>={'velký kus':'veľký kus','malý kus':'malý kus','balení':'balenie','porce':'porcia','lžička':'lyžička','lžíce':'lyžica','plátek':'plátok'};
+  return label.replace(/(?<![\p{L}\p{N}])(?:velký kus|malý kus|balení|porce|lžička|lžíce|plátek)(?![\p{L}\p{N}])/gu,word=>aliases[word]??word);
 }
 
 export class KtClient {
