@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 // Accent-insensitive matching, with a small explicit Slovak/Czech vocabulary.
 // No arbitrary fuzzy substring matches: short words must match whole tokens.
 export function normalizeRecipeText(value:string):string {
-  const aliases:Record<string,string>={hovezi:'hovadzie',hovadzie:'hovadzie',hoveziho:'hovadzie',hovadzieho:'hovadzie',trhaneho:'trhane',kureci:'kuracie',kure:'kurca',kura:'kurca',veprove:'bravcove',veproveho:'bravcove',bravcoveho:'bravcove',vejce:'vajce',vajcia:'vajce',vajec:'vajce',mrkev:'mrkva',mrkvy:'mrkva',cibule:'cibula',cibulou:'cibula',ovesne:'ovsene',skorice:'skorica',rajce:'paradajka',rajcata:'paradajka',paradajky:'paradajka',brambory:'zemiaky',brambor:'zemiaky',zemiakov:'zemiaky',domaci:'domace',domaca:'domace',domacy:'domace',duseneho:'dusene',banany:'banan',bananu:'banan',bananovy:'banan',bread:'chlieb',chleb:'chlieb'};
+  const aliases:Record<string,string>={hovezi:'hovadzie',hovadzie:'hovadzie',hoveziho:'hovadzie',hovadzieho:'hovadzie',trhaneho:'trhane',kureci:'kuracie',kure:'kurca',kura:'kurca',veprove:'bravcove',veproveho:'bravcove',bravcoveho:'bravcove',vejce:'vajce',vajcia:'vajce',vajec:'vajce',mrkev:'mrkva',mrkvy:'mrkva',cibule:'cibula',cibulou:'cibula',ovesne:'ovsene',skorice:'skorica',rajce:'paradajka',rajcata:'paradajka',paradajky:'paradajka',brambory:'zemiaky',brambor:'zemiaky',zemiakov:'zemiaky',domaci:'domace',domaca:'domace',domacy:'domace',duseneho:'dusene',banany:'banan',bananu:'banan',bananovy:'banan',banana:'banan',bread:'chlieb',chleb:'chlieb'};
   return value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/).map(w=>aliases[w]??w).join(' ');
 }
 export function recipeTextScore(query:string,title:string):number {
