@@ -84,9 +84,16 @@ app.post('/mcp', requireAuth, async (req, res) => {
   const server = new McpServer(
     { name: 'kaloricketabulky', version: '0.1.0' },
     {
-      instructions:
-        'Logs food into the user\'s Kalorické tabuľky diary. Prefer Slovak search terms and relevant Slovak products; retry in Czech if results are missing or poor. When no unit is supplied, use grams for solids and millilitres for liquids. Use get_food_portions for natural portions. ' +
-        'When the user gives a count rather than a weight ("3 eggs"), call get_food_portions and log a natural portion unit instead of estimating grams.',
+      instructions: [
+        'Manage the user’s Kalorické tabuľky diary and saved recipes. Distinguish requests to calculate, save recipes, and log eaten food; only write when authorized.',
+        'RECIPE FIRST: For homemade cooked meals or homemade components of mixed meals, call list_my_meals before choosing generic prepared foods. Match recipe identity and ingredients using get_meal_detail. Reuse an existing matching recipe rather than creating a duplicate.',
+        'If a dish was discussed earlier, use the actual recipe and quantities from available conversation context. Retrieve prior context if the client supports it; never claim access to unavailable history. For a sandwich, for example, reuse a homemade shredded beef and vegetable recipe as one component alongside bread and toppings.',
+        'If no saved recipe matches, use the actual ingredients and quantities to calculate nutrition. Create a saved recipe when the user requests it or authorizes saving a reusable dish. Otherwise calculate or log its ingredients as appropriate. Never silently substitute a generic cooked dish for a known homemade recipe.',
+        'For a portion of a saved recipe use preview_meal_fraction and log_meal_fraction. For weighed cooked portions divide eaten cooked weight by the measured total cooked weight, not the raw ingredient weight. Ask for missing material quantities or explain an explicitly labeled estimate and obtain agreement before an ambiguous write.',
+        'For meal photos identify components and estimate quantities with uncertainty; ask about hidden ingredients, cooking fats or portion weights when material. Do not treat image estimates as exact.',
+        'For individual foods use search_food, favor exact identity and Slovak names or Slovak-market products; retry in Czech only when needed. Never replace the correct product merely to get a Slovak label. The diary may display Czech database labels even when search is Slovak.',
+        'Use grams for solids and millilitres for liquids when no unit is specified. For count-based amounts use get_food_portions and the natural unit. Before retrying uncertain writes, inspect the diary; never blindly repeat a write.',
+      ].join(' '),
     },
   );
   registerTools(server, kt);

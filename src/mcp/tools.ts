@@ -56,7 +56,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
     {
       title: 'Search foods',
       description:
-        'Find foods in the Kalorické tabuľky database by name or barcode. Call this first whenever the user mentions eating something, to get the food id the other tools need. ' +
+        'Find foods in the Kalorické tabuľky database by name or barcode. Use this for individual foods and actual recipe ingredients. For homemade cooked dishes or components, call list_my_meals first; do not silently substitute generic cooked foods for a known recipe. ' +
         'Combines public and signed-in search results, with public localized results first. Prefer exact food identity; for ordinary ingredients use generic entries, not branded substitutes. Prefer Slovak names when equivalent, and retry with Czech terms if needed. ' +
         'A 13-digit EAN barcode also works and resolves to the exact product.',
       inputSchema: {
@@ -126,7 +126,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
       title: 'Log food to the diary',
       description:
         'Write an eating record into the user\'s Kalorické tabuľky diary. This modifies their real diary, so confirm the food and portion first if there was any ambiguity in what they said. ' +
-        'Returns the nutrition that was logged.',
+        'Use for individual foods or actual ingredients, not as a generic substitute for an existing homemade recipe. For a known recipe portion use preview_meal_fraction and log_meal_fraction. Returns the nutrition that was logged.',
       inputSchema: {
         food_id: z.string().min(1).describe('The food id returned by search_food.'),
         amount: z.number().positive().describe('How many units. With the grams unit this is a weight in grams.'),
@@ -161,7 +161,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
       title: 'Create a saved recipe',
       description:
         'Save a recipe (the site calls it a "meal") built from existing foods, so it can be logged later in one step instead of ingredient by ingredient. ' +
-        'Use this when the user describes something they cook regularly — a smoothie, a bread, a standard breakfast. ' +
+        'Use when the user authorizes saving a homemade dish or reusable component and actual ingredient quantities are known. Check list_my_meals first to avoid duplicates; use available prior recipe context and ask about missing material amounts. ' +
         'Look each ingredient up with search_food first to get its id. ' +
         'IMPORTANT: `amount` counts units, not grams. Omit `unit_id` and `amount` means grams for solids and millilitres for liquids, which is what recipes are normally written in. ' +
         'If you do pass a unit_id from get_food_portions, then 2 with "porce (250 ml)" means 500 ml, not 2 ml.',
@@ -205,7 +205,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
     {
       title: 'List saved recipes',
       description:
-        "List the user's own saved recipes with their ids and total energy. Call this before log_meal to find the right recipe id, or when the user asks what recipes they have saved.",
+        "List the user's own saved recipes with their ids and total energy. Call this before logging any homemade cooked dish or homemade component, including sandwich fillings, and before creating a recipe to avoid duplicates. Match the actual dish, then inspect get_meal_detail. Use prior conversation context when available.",
       inputSchema: {},
     },
     guard('list_my_meals', async () => {
@@ -217,7 +217,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
     'get_meal_detail',
     {
       title: 'Read saved recipe ingredients',
-      description: 'Read ingredient IDs, quantities and units of an existing saved recipe. Find its ID using list_my_meals. Does not change the recipe.',
+      description: 'Read ingredient IDs, quantities, units and total nutrition of a saved recipe. Find its ID using list_my_meals and verify it matches the actual homemade dish before logging. Total ingredient weight is not necessarily cooked weight. Does not change the recipe.',
       inputSchema: { meal_id: z.string().min(1) },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -251,7 +251,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
     'preview_meal_fraction',
     {
       title: 'Calculate part of a saved recipe',
-      description: 'Calculate scaled ingredients and nutrition for a fraction of the entire saved recipe, without logging. For one quarter use 0.25, for one third use 1/3 as a decimal. For weight-based portions divide eaten cooked weight by total cooked weight supplied by user; never assume cooked weight equals raw ingredients.',
+      description: 'Calculate scaled ingredients and nutrition for a fraction of the entire saved recipe, without logging. Verify the recipe matches the actual dish; use this for homemade components of mixed meals as well. For one quarter use 0.25, for one third use 1/3 as a decimal. For weight-based portions divide eaten cooked weight by total cooked weight supplied by user; never assume cooked weight equals raw ingredients.',
       inputSchema: { meal_id: z.string().min(1), fraction: z.number().positive().max(1) },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -262,7 +262,7 @@ export function registerTools(server: McpServer, kt: KtClient): void {
     'log_meal_fraction',
     {
       title: 'Log part of a saved recipe',
-      description: 'Log a fraction of the whole saved recipe as one native recipe diary entry. Does not modify the saved recipe. Use preview_meal_fraction first. If outcome is uncertain read the diary before retrying; never repeat the entire request blindly.',
+      description: 'Log a fraction of the whole saved recipe as one native recipe diary entry. Does not modify the saved recipe. Use preview_meal_fraction first. Prefer this for portions of homemade dishes, including a homemade filling in a sandwich, and log other components separately. For cooked gram amounts use the measured cooked yield to calculate fraction; do not guess missing yield. If outcome is uncertain read the diary before retrying; never repeat the entire request blindly.',
       inputSchema: {
         meal_id: z.string().min(1),
         fraction: z.number().positive().max(1),
